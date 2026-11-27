@@ -102,10 +102,8 @@ const char* password_c_kerupuk = "Si4nt4r321";
 const char* ssid_it = "STTB11";
 const char* password_it = "Si4nt4r321";
 
-/* Mendeklarasikan DHT21
-  @param DHTPIN = Pin DHT
-  @param DHTTYPE = Tipe DHT
-  @param dht = Variabel DHT
+/* Mendeklarasikan SHT30
+  @param sht30 = Variabel SHT30
   @param temperature = Variabel Suhu
   @param humidity = Variabel Kelembaban
   @param calTemp = Variabel Kalibrasi
@@ -113,9 +111,9 @@ const char* password_it = "Si4nt4r321";
   @param tempFromDB = Variabel Kalibrasi Suhu dari DB
   @param humFromDB = Variabel Kalibrasi Kelembaban dari DB
 */
-#define DHTPIN 33
-#define DHTTYPE DHT21
-DHT dht(DHTPIN, DHTTYPE);
+SensirionI2cSht3x sht30;
+static char errorMessageSHT[64];
+static int16_t errorSHT;
 float temperature, humidity, calTemp;
 int readDHTCount, readNan, errorWiFiCount;
 float tempFromDB = 0.0;
@@ -156,12 +154,32 @@ String dateTime, dateFormat, timeFormat, lcdFormat;
 int year, month, day, hour, minute, second;
 bool ntpStatus, getStatus;
 
+void setupSHT() {
+  sht30.begin(Wire, SHT30_I2C_ADDR_44);
+  sht30.stopMeasurement();
+  delay(1);
+  sht30.softReset();
+  delay(100);
+  uint16_t aStatusRegister = 0u;
+  errorSHT = sht30.readStatusRegister(aStatusRegister);
+  if (errorSHT != NO_ERROR) {
+      Serial.print("Error trying to execute readStatusRegister(): ");
+      errorToString(errorSHT, errorMessageSHT, sizeof errorMessageSHT);
+      Serial.println(errorMessageSHT);
+      return;
+  }
+
+  Serial.print("aStatusRegister: ");
+    Serial.print(aStatusRegister);
+    Serial.println();
+}
+
 /**
- * @brief Reads the temperature and humidity from the DHT sensor.
+ * @brief Reads the temperature and humidity from the SHT30 sensor.
  * If the temperature or humidity reading is not a number, it sets the value to 950.
- * Increments the counter for the number of times the DHT sensor has been read.
+ * Increments the counter for the number of times the SHT30 sensor has been read.
  */
-void readDHT() {
+void readSHT() {
   // Read the temperature from the DHT sensor
   temperature = dht.readTemperature();
 
