@@ -37,6 +37,7 @@
   23 = Middle Up Kerupuk 2, Kerupuk
   24 = Pengolahan Gorengan dan Oven Kerupuk, Kerupuk
   25 = Penyimpanan Gula, Biskuit
+  26 = Gorengan Mie 3, Mie
 */
 
 #include <esp_system.h>

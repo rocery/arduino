@@ -14,7 +14,7 @@
   Komponen:
   1. ESP32                    | 
   2. LCD 16x2 I2C             | I2C
-  3. DHT21                    | 14/33
+  3. SHT30 I2C                | I2C
   4. Stepdown DC-DC           |
   5. Adaptor 6-24 V DC        |
   6. Micro USB                |
@@ -37,13 +37,15 @@
   23 = Middle Up Kerupuk 2, Kerupuk
   24 = Pengolahan Gorengan dan Oven Kerupuk, Kerupuk
   25 = Penyimpanan Gula, Biskuit
+  26 = Gorengan Mie 3, Mie
 */
 
 #include <esp_system.h>
 #include <WiFi.h>
 #include <WiFiMulti.h>
 #include <HTTPClient.h>
-#include <DHT.h>
+#include <SensirionI2cSht3x.h>
+#include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <ArduinoJson.h>
 
@@ -69,9 +71,9 @@ struct DeviceData {
   @param verbose = Variabel untuk melihat error di database
 */
 // ========= INISIALISASI AWAL =========
-/**/ const int ip = 25;
-/**/ const String loc = "Penyimpanan Gula";
-/**/ const String prod = "Biskuit";
+/**/ const int ip = 26;
+/**/ const String loc = "Gorengan Mie 3";
+/**/ const String prod = "Mie";
 /**/ const bool verbose = true;
 // =====================================
 const String api = "http://192.168.7.223/iot/api/save_suhu_rh.php";
