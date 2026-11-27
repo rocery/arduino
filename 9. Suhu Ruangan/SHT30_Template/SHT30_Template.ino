@@ -97,7 +97,7 @@ const char* ssid_a_kerupuk = "STTB4";
 const char* password_a_kerupuk = "siantar123";
 const char* ssid_b_kerupuk = "MT1";
 const char* password_b_kerupuk = "siantar321";
-const char* ssid_c_kerupuk = "Amano2"; //For Testing
+const char* ssid_c_kerupuk = "Amano2";  //For Testing
 const char* password_c_kerupuk = "Si4nt4r321";
 const char* ssid_it = "STTB11";
 const char* password_it = "Si4nt4r321";
@@ -107,7 +107,7 @@ const char* password_it = "Si4nt4r321";
   @param temperature = Variabel Suhu
   @param humidity = Variabel Kelembaban
   @param calTemp = Variabel Kalibrasi
-  @param readDHTCount = Variabel Hitung
+  @param readSHTCount = Variabel Hitung
   @param tempFromDB = Variabel Kalibrasi Suhu dari DB
   @param humFromDB = Variabel Kalibrasi Kelembaban dari DB
 */
@@ -115,7 +115,7 @@ SensirionI2cSht3x sht30;
 static char errorMessageSHT[64];
 static int16_t errorSHT;
 float temperature, humidity, calTemp;
-int readDHTCount, readNan, errorWiFiCount;
+int readSHTCount, readNan, errorWiFiCount;
 float tempFromDB = 0.0;
 float humFromDB = 0.0;
 float tempDB = 0.0;
@@ -163,15 +163,15 @@ void setupSHT() {
   uint16_t aStatusRegister = 0u;
   errorSHT = sht30.readStatusRegister(aStatusRegister);
   if (errorSHT != NO_ERROR) {
-      Serial.print("Error trying to execute readStatusRegister(): ");
-      errorToString(errorSHT, errorMessageSHT, sizeof errorMessageSHT);
-      Serial.println(errorMessageSHT);
-      return;
+    Serial.print("Error trying to execute readStatusRegister(): ");
+    errorToString(errorSHT, errorMessageSHT, sizeof errorMessageSHT);
+    Serial.println(errorMessageSHT);
+    return;
   }
 
   Serial.print("aStatusRegister: ");
-    Serial.print(aStatusRegister);
-    Serial.println();
+  Serial.print(aStatusRegister);
+  Serial.println();
 }
 
 /**
@@ -180,19 +180,20 @@ void setupSHT() {
  * Increments the counter for the number of times the SHT30 sensor has been read.
  */
 void readSHT() {
-  // Read the temperature from the DHT sensor
-  temperature = dht.readTemperature();
-
-  // Read the humidity from the DHT sensor
-  humidity = dht.readHumidity();
+  // Read the temperature from the SHT30 sensor
+  errorSHT = sht30.measureSingleShot(REPEATABILITY_MEDIUM, false, temperature, humidity);
 
   Serial.println(temperature);
   Serial.println(humidity);
 
   // If the temperature or humidity reading is not a number, add readNan
-  if (isnan(humidity) || isnan(temperature)) {
+  if (errorSHT != NO_ERROR) {
     readNan++;
-    
+
+    Serial.print("Error trying to execute measureSingleShot(): ");
+    errorToString(errorSHT, errorMessageSHT, sizeof errorMessageSHT);
+    Serial.println(errorMessageSHT);
+
     if (verbose == true) {
       // Ambil data terakhir dari database 'device'
       DeviceData dataDevice = getDeviceData();
@@ -201,13 +202,13 @@ void readSHT() {
     }
 
     // Re-inisialisasi sensor
-    dht.begin();
+    setupSHT();
     Serial.println("Sensor di-inisialisasi ulang.");
-    
+
     // Opsional: Tambahkan sedikit delay agar sensor punya waktu untuk reset
     delay(5000);
   } else {
-    readDHTCount++;
+    readSHTCount++;
   }
 }
 
@@ -366,11 +367,11 @@ void printLCD(char* temp, char* hum) {
 }
 
 float randomFloatMinus05to05() {
-  return random(-50, 51) / 100.0; // Generates a value from -0.5 to 0.5
+  return random(-50, 51) / 100.0;  // Generates a value from -0.5 to 0.5
 }
 
 float randomFloatMinus5to5() {
-  return random(-500, 501) / 100.0; // Generates a value from -5.0 to 5.0
+  return random(-500, 501) / 100.0;  // Generates a value from -5.0 to 5.0
 }
 
 void setup() {
@@ -381,7 +382,7 @@ void setup() {
   Serial.println("Oke");
 
   getStatus = false;
-  readDHTCount = 0; 
+  readSHTCount = 0;
   readNan = 0;
   errorWiFiCount = 0;
 
@@ -458,7 +459,7 @@ void loop() {
     humidity = humDB + randHum;
     lcd.setCursor(15, 1);
     lcd.print(".");
-    // readDHTCount = 1;
+    // readSHTCount = 1;
   } else {
     // Calculate the temperature and humidity with calibration values
     // readNan = 1;
@@ -518,7 +519,7 @@ void loop() {
   postData = "device_id=" + deviceID + "&device_name=" + ESPName + "&temp=" + String(calTemp) + "&hum=" + String(humidity) + "&date=" + dateTime + "&ip_address=" + ip_Address;
 
   // Restart the device every 1200 readings of the DHT sensor
-  if (readDHTCount % 1200 == 0 || readNan >= 30 || errorWiFiCount >= 30) {
+  if (readSHTCount % 1200 == 0 || readNan >= 30 || errorWiFiCount >= 30) {
     sendLogData();
     delay(1000);
     ESP.restart();
@@ -526,8 +527,8 @@ void loop() {
 
   // Send data to the server every 30 readings of the DHT sensor
   delay(5000);
-  Serial.println(readDHTCount);
-  if (readDHTCount % 30 == 0) {
+  Serial.println(readSHTCount);
+  if (readSHTCount % 30 == 0) {
     sendLogData();
     getStatus = false;
     lcd.clear();
