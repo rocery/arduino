@@ -28,42 +28,8 @@
 
 // HARDWARE CONFIG ---------------------------------------------------------
 
-#if defined(__AVR__)
-typedef uint8_t ADAGFX_PORT_t;       ///< PORT values are 8-bit
-#define USE_FAST_PINIO               ///< Use direct PORT register access
-#elif defined(ARDUINO_STM32_FEATHER) // WICED
-typedef class HardwareSPI SPIClass; ///< SPI is a bit odd on WICED
-typedef uint32_t ADAGFX_PORT_t;     ///< PORT values are 32-bit
-#elif defined(__arm__)
-#if defined(ARDUINO_ARCH_SAMD)
-// Adafruit M0, M4
-typedef uint32_t ADAGFX_PORT_t; ///< PORT values are 32-bit
-#define USE_FAST_PINIO   ///< Use direct PORT register access
-#define HAS_PORT_SET_CLR ///< PORTs have set & clear registers
-#elif defined(CORE_TEENSY)
-// PJRC Teensy 4.x
-#if defined(__IMXRT1052__) || defined(__IMXRT1062__) // Teensy 4.x
-typedef uint32_t ADAGFX_PORT_t; ///< PORT values are 32-bit
-                                // PJRC Teensy 3.x
-#else
-typedef uint8_t ADAGFX_PORT_t; ///< PORT values are 8-bit
-#endif
-#define USE_FAST_PINIO   ///< Use direct PORT register access
-#define HAS_PORT_SET_CLR ///< PORTs have set & clear registers
-#else
-// Arduino Due?
-typedef uint32_t ADAGFX_PORT_t; ///< PORT values are 32-bit
-// USE_FAST_PINIO not available here (yet)...Due has a totally different
-// GPIO register set and will require some changes elsewhere (e.g. in
-// constructors especially).
-#endif
-#else                                      // !ARM
-// Probably ESP8266 or ESP32. USE_FAST_PINIO is not available here (yet)
-// but don't worry about it too much...the digitalWrite() implementation
-// on these platforms is reasonably efficient and already RAM-resident,
-// only gotcha then is no parallel connection support for now.
-typedef uint32_t ADAGFX_PORT_t; ///< PORT values are 32-bit
-#endif                                     // end !ARM
+#include "arch/arch.h"
+
 typedef volatile ADAGFX_PORT_t *PORTreg_t; ///< PORT register type
 
 #if defined(__AVR__) && !defined(__LGT8F__)
@@ -76,7 +42,9 @@ typedef volatile ADAGFX_PORT_t *PORTreg_t; ///< PORT register type
     defined(ADAFRUIT_PYBADGE_M4_EXPRESS) ||                                    \
     defined(ADAFRUIT_PYGAMER_M4_EXPRESS) ||                                    \
     defined(ADAFRUIT_MONSTER_M4SK_EXPRESS) || defined(NRF52_SERIES) ||         \
-    defined(ADAFRUIT_CIRCUITPLAYGROUND_M0)
+    defined(ADAFRUIT_CIRCUITPLAYGROUND_M0) ||                                  \
+    defined(ARDUINO_ADAFRUIT_FEATHER_ESP32S3_TFT) ||                           \
+    defined(ARDUINO_FUNHOUSE_ESP32S2)
 #define USE_SPI_DMA ///< Auto DMA
 #else
                                            // #define USE_SPI_DMA ///< If set,
@@ -90,6 +58,12 @@ typedef volatile ADAGFX_PORT_t *PORTreg_t; ///< PORT register type
 
 #if defined(USE_SPI_DMA) && (defined(__SAMD51__) || defined(ARDUINO_SAMD_ZERO))
 #include <Adafruit_ZeroDMA.h>
+#endif
+
+#if defined(USE_SPI_DMA) &&                                                    \
+    (defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3))
+#define ADAGFX_ESP32_DMA ///< ESP-IDF SPI master driver with DMA
+#include <driver/spi_master.h>
 #endif
 
 // This is kind of a kludge. Needed a way to disambiguate the software SPI
@@ -168,7 +142,7 @@ public:
 
   // DESTRUCTOR ----------------------------------------------------------
 
-  ~Adafruit_SPITFT(){};
+  ~Adafruit_SPITFT() {};
 
   // CLASS MEMBER FUNCTIONS ----------------------------------------------
 
@@ -226,6 +200,8 @@ public:
   // before ending the transaction. It's more efficient than starting a
   // transaction every time.
   void writePixel(int16_t x, int16_t y, uint16_t color);
+  void writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                 uint16_t color);
   void writePixels(uint16_t *colors, uint32_t len, bool block = true,
                    bool bigEndian = false);
   void writeColor(uint16_t color, uint32_t len);
@@ -264,6 +240,11 @@ public:
   using Adafruit_GFX::drawRGBBitmap; // Check base class first
   void drawRGBBitmap(int16_t x, int16_t y, uint16_t *pcolors, int16_t w,
                      int16_t h);
+  using Adafruit_GFX::drawBitmap; // Check base class first
+  void drawBitmap(int16_t x, int16_t y, const uint8_t bitmap[], int16_t w,
+                  int16_t h, uint16_t color, uint16_t bg);
+  void drawBitmap(int16_t x, int16_t y, uint8_t *bitmap, int16_t w, int16_t h,
+                  uint16_t color, uint16_t bg);
 
   void invertDisplay(bool i);
   uint16_t color565(uint8_t r, uint8_t g, uint8_t b);
@@ -376,6 +357,15 @@ public:
   }
 
 protected:
+  void writeBitmapClipped(int16_t x, int16_t y, const uint8_t *bitmap,
+                          bool progmem, int16_t w, int16_t h, uint16_t color,
+                          uint16_t bg);
+  /*!
+      @brief  Family-specific hardware SPI solid fill.
+      @param  color  16-bit pixel color in '565' RGB format.
+      @param  len    Number of pixels to fill.
+  */
+  void writeColorHardSPI(uint16_t color, uint32_t len);
   // A few more low-level member functions -- some may have previously
   // been macros. Shouldn't have a need to access these externally, so
   // they've been moved to the protected section. Additionally, they're
@@ -510,6 +500,19 @@ protected:
   uint16_t lastFillColor = 0;        ///< Last color used w/fill
   uint32_t lastFillLen = 0;          ///< # of pixels w/last fill
   uint8_t onePixelBuf;               ///< For hi==lo fill
+#endif
+#if defined(ADAGFX_ESP32_DMA)
+  spi_device_handle_t dmaDevice = NULL; ///< ESP-IDF device, NULL if no DMA
+  spi_transaction_t dmaTransaction;     ///< Transaction in flight
+  uint16_t *pixelBuf[2] = {NULL, NULL}; ///< Byte-swapped working buffers
+  uint8_t pixelBufIndex = 0;            ///< Buffer to fill next
+  bool dmaActive = false;               ///< True until dmaWait() runs
+  void dmaBegin(uint32_t freq, uint8_t spiMode);
+  void dmaStart(const uint16_t *buffer, uint32_t pixels);
+  void dmaFinish(void);
+  void dmaWritePixels(uint16_t *colors, uint32_t len, bool block,
+                      bool bigEndian);
+  void dmaWriteColor(uint16_t color, uint32_t len);
 #endif
 #if defined(USE_FAST_PINIO)
 #if defined(HAS_PORT_SET_CLR)

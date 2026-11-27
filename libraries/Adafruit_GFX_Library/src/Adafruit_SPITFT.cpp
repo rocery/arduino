@@ -41,17 +41,12 @@
 #if defined(__AVR_XMEGA__) // only tested with __AVR_ATmega4809__
 #define AVR_WRITESPI(x)                                                        \
   for (SPI0_DATA = (x); (!(SPI0_INTFLAGS & _BV(SPI_IF_bp)));)
-#elif defined(__LGT8F__)
-#define AVR_WRITESPI(x)                                                        \
-  SPDR = (x);                                                                  \
-  asm volatile("nop");                                                         \
-  while ((SPFR & _BV(RDEMPT)))                                                 \
-    ;                                                                          \
-  SPFR = _BV(RDEMPT) | _BV(WREMPT)
 #else
 #define AVR_WRITESPI(x) for (SPDR = (x); (!(SPSR & _BV(SPIF)));)
 #endif
 #endif
+
+#include "arch/arch_fill.h"
 
 #if defined(PORT_IOBUS)
 // On SAMD21, redefine digitalPinToPort() to use the slightly-faster
@@ -105,6 +100,28 @@ static const struct {
 #define TFT_SOFT_SPI 1 ///< Display interface = software SPI
 #define TFT_PARALLEL 2 ///< Display interface = 8- or 16-bit parallel
 
+#include "arch/ch32/arch_dma.h"
+#include "arch/esp32/arch_dma.h"
+
+#if defined(STM32_CORE_VERSION) &&                                             \
+    (defined(STM32F2xx) || defined(STM32F4xx) || defined(STM32F7xx))
+// These have no BRR. The lower half of BSRR sets pins and the upper half
+// clears them, so point set and clear at the two 16-bit halves.
+/// Register that sets a pin when its bit mask is written
+#define SPITFT_SET_REG(pin) ((PORTreg_t) & (digitalPinToPort(pin)->BSRR))
+/// Register that clears a pin when its bit mask is written
+#define SPITFT_CLR_REG(pin) (SPITFT_SET_REG(pin) + 1)
+/// Register that reads a pin
+#define SPITFT_IN_REG(pin) ((PORTreg_t)portInputRegister(digitalPinToPort(pin)))
+#else
+/// Register that sets a pin when its bit mask is written
+#define SPITFT_SET_REG(pin) portSetRegister(digitalPinToPort(pin))
+/// Register that clears a pin when its bit mask is written
+#define SPITFT_CLR_REG(pin) portClearRegister(digitalPinToPort(pin))
+/// Register that reads a pin
+#define SPITFT_IN_REG(pin) portInputRegister(digitalPinToPort(pin))
+#endif
+
 // CONSTRUCTORS ------------------------------------------------------------
 
 /*!
@@ -133,24 +150,24 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, int16_t cs, int16_t dc,
   swspi._miso = miso;
 #if defined(USE_FAST_PINIO)
 #if defined(HAS_PORT_SET_CLR)
-#if defined(CORE_TEENSY)
+#if defined(CORE_TEENSY) || defined(STM32_CORE_VERSION)
 #if !defined(KINETISK)
   dcPinMask = digitalPinToBitMask(dc);
   swspi.sckPinMask = digitalPinToBitMask(sck);
   swspi.mosiPinMask = digitalPinToBitMask(mosi);
 #endif
-  dcPortSet = portSetRegister(dc);
-  dcPortClr = portClearRegister(dc);
-  swspi.sckPortSet = portSetRegister(sck);
-  swspi.sckPortClr = portClearRegister(sck);
-  swspi.mosiPortSet = portSetRegister(mosi);
-  swspi.mosiPortClr = portClearRegister(mosi);
+  dcPortSet = SPITFT_SET_REG(dc);
+  dcPortClr = SPITFT_CLR_REG(dc);
+  swspi.sckPortSet = SPITFT_SET_REG(sck);
+  swspi.sckPortClr = SPITFT_CLR_REG(sck);
+  swspi.mosiPortSet = SPITFT_SET_REG(mosi);
+  swspi.mosiPortClr = SPITFT_CLR_REG(mosi);
   if (cs >= 0) {
 #if !defined(KINETISK)
     csPinMask = digitalPinToBitMask(cs);
 #endif
-    csPortSet = portSetRegister(cs);
-    csPortClr = portClearRegister(cs);
+    csPortSet = SPITFT_SET_REG(cs);
+    csPortClr = SPITFT_CLR_REG(cs);
   } else {
 #if !defined(KINETISK)
     csPinMask = 0;
@@ -159,14 +176,14 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, int16_t cs, int16_t dc,
     csPortClr = dcPortClr;
   }
   if (miso >= 0) {
-    swspi.misoPort = portInputRegister(miso);
+    swspi.misoPort = SPITFT_IN_REG(miso);
 #if !defined(KINETISK)
     swspi.misoPinMask = digitalPinToBitMask(miso);
 #endif
   } else {
-    swspi.misoPort = portInputRegister(dc);
+    swspi.misoPort = SPITFT_IN_REG(dc);
   }
-#else  // !CORE_TEENSY
+#else  // !CORE_TEENSY && !STM32_CORE_VERSION
   dcPinMask = digitalPinToBitMask(dc);
   swspi.sckPinMask = digitalPinToBitMask(sck);
   swspi.mosiPinMask = digitalPinToBitMask(mosi);
@@ -196,7 +213,7 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, int16_t cs, int16_t dc,
     swspi.misoPinMask = 0;
     swspi.misoPort = (PORTreg_t)portInputRegister(digitalPinToPort(dc));
   }
-#endif // end !CORE_TEENSY
+#endif // end !CORE_TEENSY && !STM32_CORE_VERSION
 #else  // !HAS_PORT_SET_CLR
   dcPort = (PORTreg_t)portOutputRegister(digitalPinToPort(dc));
   dcPinMaskSet = digitalPinToBitMask(dc);
@@ -294,18 +311,18 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, SPIClass *spiClass,
   hwspi._spi = spiClass;
 #if defined(USE_FAST_PINIO)
 #if defined(HAS_PORT_SET_CLR)
-#if defined(CORE_TEENSY)
+#if defined(CORE_TEENSY) || defined(STM32_CORE_VERSION)
 #if !defined(KINETISK)
   dcPinMask = digitalPinToBitMask(dc);
 #endif
-  dcPortSet = portSetRegister(dc);
-  dcPortClr = portClearRegister(dc);
+  dcPortSet = SPITFT_SET_REG(dc);
+  dcPortClr = SPITFT_CLR_REG(dc);
   if (cs >= 0) {
 #if !defined(KINETISK)
     csPinMask = digitalPinToBitMask(cs);
 #endif
-    csPortSet = portSetRegister(cs);
-    csPortClr = portClearRegister(cs);
+    csPortSet = SPITFT_SET_REG(cs);
+    csPortClr = SPITFT_CLR_REG(cs);
   } else { // see comments below
 #if !defined(KINETISK)
     csPinMask = 0;
@@ -313,7 +330,7 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, SPIClass *spiClass,
     csPortSet = dcPortSet;
     csPortClr = dcPortClr;
   }
-#else  // !CORE_TEENSY
+#else  // !CORE_TEENSY && !STM32_CORE_VERSION
   dcPinMask = digitalPinToBitMask(dc);
   dcPortSet = &(PORT->Group[g_APinDescription[dc].ulPort].OUTSET.reg);
   dcPortClr = &(PORT->Group[g_APinDescription[dc].ulPort].OUTCLR.reg);
@@ -330,7 +347,7 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, SPIClass *spiClass,
     csPortClr = dcPortClr;
     csPinMask = 0;
   }
-#endif // end !CORE_TEENSY
+#endif // end !CORE_TEENSY && !STM32_CORE_VERSION
 #else  // !HAS_PORT_SET_CLR
   dcPort = (PORTreg_t)portOutputRegister(digitalPinToPort(dc));
   dcPinMaskSet = digitalPinToBitMask(dc);
@@ -394,20 +411,20 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, tftBusWidth busWidth,
   tft8.wide = (busWidth == tft16bitbus);
 #if defined(USE_FAST_PINIO)
 #if defined(HAS_PORT_SET_CLR)
-#if defined(CORE_TEENSY)
-  tft8.wrPortSet = portSetRegister(wr);
-  tft8.wrPortClr = portClearRegister(wr);
+#if defined(CORE_TEENSY) || defined(STM32_CORE_VERSION)
+  tft8.wrPortSet = SPITFT_SET_REG(wr);
+  tft8.wrPortClr = SPITFT_CLR_REG(wr);
 #if !defined(KINETISK)
   dcPinMask = digitalPinToBitMask(dc);
 #endif
-  dcPortSet = portSetRegister(dc);
-  dcPortClr = portClearRegister(dc);
+  dcPortSet = SPITFT_SET_REG(dc);
+  dcPortClr = SPITFT_CLR_REG(dc);
   if (cs >= 0) {
 #if !defined(KINETISK)
     csPinMask = digitalPinToBitMask(cs);
 #endif
-    csPortSet = portSetRegister(cs);
-    csPortClr = portClearRegister(cs);
+    csPortSet = SPITFT_SET_REG(cs);
+    csPortClr = SPITFT_CLR_REG(cs);
   } else { // see comments below
 #if !defined(KINETISK)
     csPinMask = 0;
@@ -421,8 +438,8 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, tftBusWidth busWidth,
 #else // !KINETISK
     tft8.rdPinMask = digitalPinToBitMask(rd);
 #endif
-    tft8.rdPortSet = portSetRegister(rd);
-    tft8.rdPortClr = portClearRegister(rd);
+    tft8.rdPortSet = SPITFT_SET_REG(rd);
+    tft8.rdPortClr = SPITFT_CLR_REG(rd);
   } else {
     tft8.rdPinMask = 0;
     tft8.rdPortSet = dcPortSet;
@@ -430,11 +447,19 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, tftBusWidth busWidth,
   }
   // These are all uint8_t* pointers -- elsewhere they're recast
   // as necessary if a 'wide' 16-bit interface is in use.
-  tft8.writePort = portOutputRegister(d0);
-  tft8.readPort = portInputRegister(d0);
-  tft8.dirSet = portModeRegister(d0);
-  tft8.dirClr = portModeRegister(d0);
-#else  // !CORE_TEENSY
+#if defined(STM32_CORE_VERSION)
+  // STM32 core returns 32-bit register pointers; cast to match uint8_t* members
+  tft8.writePort = (volatile uint8_t *)portOutputRegister(digitalPinToPort(d0));
+  tft8.readPort = (volatile uint8_t *)portInputRegister(digitalPinToPort(d0));
+  tft8.dirSet = (volatile uint8_t *)portModeRegister(digitalPinToPort(d0));
+  tft8.dirClr = (volatile uint8_t *)portModeRegister(digitalPinToPort(d0));
+#else
+  tft8.writePort = portOutputRegister(digitalPinToPort(d0));
+  tft8.readPort = portInputRegister(digitalPinToPort(d0));
+  tft8.dirSet = portModeRegister(digitalPinToPort(d0));
+  tft8.dirClr = portModeRegister(digitalPinToPort(d0));
+#endif
+#else  // !CORE_TEENSY && !STM32_CORE_VERSION
   tft8.wrPinMask = digitalPinToBitMask(wr);
   tft8.wrPortSet = &(PORT->Group[g_APinDescription[wr].ulPort].OUTSET.reg);
   tft8.wrPortClr = &(PORT->Group[g_APinDescription[wr].ulPort].OUTCLR.reg);
@@ -475,7 +500,7 @@ Adafruit_SPITFT::Adafruit_SPITFT(uint16_t w, uint16_t h, tftBusWidth busWidth,
   tft8.readPort = (volatile uint8_t *)&(p->IN.reg) + offset;
   tft8.dirSet = (volatile uint8_t *)&(p->DIRSET.reg) + offset;
   tft8.dirClr = (volatile uint8_t *)&(p->DIRCLR.reg) + offset;
-#endif // end !CORE_TEENSY
+#endif // end !CORE_TEENSY && !STM32_CORE_VERSION
 #else  // !HAS_PORT_SET_CLR
   tft8.wrPort = (PORTreg_t)portOutputRegister(digitalPinToPort(wr));
   tft8.wrPinMaskSet = digitalPinToBitMask(wr);
@@ -617,7 +642,7 @@ void Adafruit_SPITFT::initSPI(uint32_t freq, uint8_t spiMode) {
       }
     }
 #elif defined(USE_FAST_PINIO)
-#if defined(CORE_TEENSY)
+#if defined(CORE_TEENSY) || defined(STM32_CORE_VERSION)
     if (!tft8.wide) {
       *tft8.dirSet = 0xFF;    // Set port to output
       *tft8.writePort = 0x00; // Write all 0s
@@ -625,7 +650,7 @@ void Adafruit_SPITFT::initSPI(uint32_t freq, uint8_t spiMode) {
       *(volatile uint16_t *)tft8.dirSet = 0xFFFF;
       *(volatile uint16_t *)tft8.writePort = 0x0000;
     }
-#else  // !CORE_TEENSY
+#else  // !CORE_TEENSY && !STM32_CORE_VERSION
     uint8_t portNum = g_APinDescription[tft8._d0].ulPort, // d0 PORT #
         dBit = g_APinDescription[tft8._d0].ulPin,         // d0 bit in PORT
         lastBit = dBit + (tft8.wide ? 15 : 7);
@@ -637,7 +662,7 @@ void Adafruit_SPITFT::initSPI(uint32_t freq, uint8_t spiMode) {
         digitalWrite(i, LOW);
       }
     }
-#endif // end !CORE_TEENSY
+#endif // end !CORE_TEENSY && !STM32_CORE_VERSION
 #endif
     pinMode(tft8._wr, OUTPUT);
     digitalWrite(tft8._wr, HIGH);
@@ -657,6 +682,12 @@ void Adafruit_SPITFT::initSPI(uint32_t freq, uint8_t spiMode) {
     digitalWrite(_rst, HIGH);
     delay(200);
   }
+
+#if defined(ADAGFX_ESP32_DMA)
+  if (connection == TFT_HARD_SPI) {
+    dmaBegin(freq, spiMode);
+  }
+#endif
 
 #if defined(USE_SPI_DMA) && (defined(__SAMD51__) || defined(ARDUINO_SAMD_ZERO))
   if (((connection == TFT_HARD_SPI) || (connection == TFT_PARALLEL)) &&
@@ -959,6 +990,81 @@ void Adafruit_SPITFT::writePixel(int16_t x, int16_t y, uint16_t color) {
 }
 
 /*!
+    @brief  Write a line using horizontal or vertical runs where possible.
+            Not self-contained; should follow a startWrite() call.
+    @param  x0     Start point x coordinate.
+    @param  y0     Start point y coordinate.
+    @param  x1     End point x coordinate.
+    @param  y1     End point y coordinate.
+    @param  color  16-bit line color in '565' RGB format.
+*/
+void Adafruit_SPITFT::writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                                uint16_t color) {
+#if defined(ESP8266)
+  optimistic_yield(10000);
+#endif
+  bool steep = abs(y1 - y0) > abs(x1 - x0);
+  if (steep) {
+    int16_t temp = x0;
+    x0 = y0;
+    y0 = temp;
+    temp = x1;
+    x1 = y1;
+    y1 = temp;
+  }
+
+  if (x0 > x1) {
+    int16_t temp = x0;
+    x0 = x1;
+    x1 = temp;
+    temp = y0;
+    y0 = y1;
+    y1 = temp;
+  }
+
+  int16_t dx = x1 - x0;
+  int16_t dy = abs(y1 - y0);
+  int16_t err = dx / 2;
+  int16_t ystep = (y0 < y1) ? 1 : -1;
+  int16_t segmentStart = x0;
+
+  for (; x0 < x1; x0++) {
+    err -= dy;
+    if (err < 0) {
+      int16_t segmentLength = x0 - segmentStart + 1;
+      if (segmentLength == 1) {
+        if (steep) {
+          writePixel(y0, segmentStart, color);
+        } else {
+          writePixel(segmentStart, y0, color);
+        }
+      } else if (steep) {
+        writeFastVLine(y0, segmentStart, segmentLength, color);
+      } else {
+        writeFastHLine(segmentStart, y0, segmentLength, color);
+      }
+      y0 += ystep;
+      err += dx;
+      segmentStart = x0 + 1;
+    }
+  }
+
+  // Include x1 in the final run without incrementing an INT16_MAX endpoint.
+  int16_t segmentLength = x1 - segmentStart + 1;
+  if (segmentLength == 1) {
+    if (steep) {
+      writePixel(y0, segmentStart, color);
+    } else {
+      writePixel(segmentStart, y0, color);
+    }
+  } else if (segmentLength > 1 && steep) {
+    writeFastVLine(y0, segmentStart, segmentLength, color);
+  } else if (segmentLength > 1) {
+    writeFastHLine(segmentStart, y0, segmentLength, color);
+  }
+}
+
+/*!
     @brief  Swap bytes in an array of pixels; converts little-to-big or
             big-to-little endian. Used by writePixels() below in some
             situations, but may also be helpful for user code occasionally.
@@ -1011,8 +1117,21 @@ void Adafruit_SPITFT::writePixels(uint16_t *colors, uint32_t len, bool block,
   (void)block;
   (void)bigEndian;
 
+#if defined(ADAGFX_CH32_DMA)
+  // Always blocking on CH32, including block=false, like the polling fallback.
+  if (connection == TFT_HARD_SPI &&
+      ch32DmaWrite(hwspi._spi, colors, len, bigEndian, false, 0))
+    return;
+#endif
+
 #if defined(ESP32)
   if (connection == TFT_HARD_SPI) {
+#if defined(ADAGFX_ESP32_DMA)
+    if (dmaDevice) {
+      dmaWritePixels(colors, len, block, bigEndian);
+      return;
+    }
+#endif
     if (!bigEndian) {
       hwspi._spi->writePixels(colors, len * 2); // Inbuilt endian-swap
     } else {
@@ -1044,20 +1163,22 @@ void Adafruit_SPITFT::writePixels(uint16_t *colors, uint32_t len, bool block,
     return;
   }
 #elif defined(ARDUINO_ARCH_RP2040)
-  spi_inst_t *pi_spi = hwspi._spi == &SPI ? __SPI0_DEVICE : __SPI1_DEVICE;
+  if (connection == TFT_HARD_SPI) {
+    spi_inst_t *pi_spi = hwspi._spi == &SPI ? __SPI0_DEVICE : __SPI1_DEVICE;
 
-  if (!bigEndian) {
-    // switch to 16-bit writes
-    hw_write_masked(&spi_get_hw(pi_spi)->cr0, 15 << SPI_SSPCR0_DSS_LSB,
-                    SPI_SSPCR0_DSS_BITS);
-    spi_write16_blocking(pi_spi, colors, len);
-    // switch back to 8-bit
-    hw_write_masked(&spi_get_hw(pi_spi)->cr0, 7 << SPI_SSPCR0_DSS_LSB,
-                    SPI_SSPCR0_DSS_BITS);
-  } else {
-    spi_write_blocking(pi_spi, (uint8_t *)colors, len * 2);
+    if (!bigEndian) {
+      // switch to 16-bit writes
+      hw_write_masked(&spi_get_hw(pi_spi)->cr0, 15 << SPI_SSPCR0_DSS_LSB,
+                      SPI_SSPCR0_DSS_BITS);
+      spi_write16_blocking(pi_spi, colors, len);
+      // switch back to 8-bit
+      hw_write_masked(&spi_get_hw(pi_spi)->cr0, 7 << SPI_SSPCR0_DSS_LSB,
+                      SPI_SSPCR0_DSS_BITS);
+    } else {
+      spi_write_blocking(pi_spi, (uint8_t *)colors, len * 2);
+    }
+    return;
   }
-  return;
 #elif defined(ARDUINO_ARCH_RTTHREAD)
   if (!bigEndian) {
     swapBytes(colors, len); // convert little-to-big endian for display
@@ -1067,6 +1188,17 @@ void Adafruit_SPITFT::writePixels(uint16_t *colors, uint32_t len, bool block,
     swapBytes(colors, len); // big-to-little endian to restore pixel buffer
   }
   return;
+#elif defined(ARDUINO_ARCH_SPRESENSE)
+  if (connection == TFT_HARD_SPI) {
+    if (!bigEndian) {
+      swapBytes(colors, len); // convert little-to-big endian for display
+    }
+    hwspi._spi->send16(colors, len);
+    if (!bigEndian) {
+      swapBytes(colors, len); // big-to-little endian to restore pixel buffer
+    }
+    return;
+  }
 #elif defined(USE_SPI_DMA) &&                                                  \
     (defined(__SAMD51__) || defined(ARDUINO_SAMD_ZERO))
   if ((connection == TFT_HARD_SPI) || (connection == TFT_PARALLEL)) {
@@ -1198,6 +1330,8 @@ void Adafruit_SPITFT::dmaWait(void) {
     pinPeripheral(tft8._wr, PIO_OUTPUT); // Switch WR back to GPIO
   }
 #endif // end __SAMD51__ || ARDUINO_SAMD_ZERO
+#elif defined(ADAGFX_ESP32_DMA)
+  dmaFinish();
 #endif
 }
 
@@ -1209,6 +1343,8 @@ void Adafruit_SPITFT::dmaWait(void) {
 bool Adafruit_SPITFT::dmaBusy(void) const {
 #if defined(USE_SPI_DMA) && (defined(__SAMD51__) || defined(ARDUINO_SAMD_ZERO))
   return dma_busy;
+#elif defined(ADAGFX_ESP32_DMA)
+  return dmaActive && GPSPI2.cmd.usr;
 #else
   return false;
 #endif
@@ -1225,10 +1361,22 @@ void Adafruit_SPITFT::writeColor(uint16_t color, uint32_t len) {
   if (!len)
     return; // Avoid 0-byte transfers
 
+#if defined(ADAGFX_CH32_DMA)
+  if (connection == TFT_HARD_SPI &&
+      ch32DmaWrite(hwspi._spi, nullptr, len, false, true, color))
+    return;
+#endif
+
   uint8_t hi = color >> 8, lo = color;
 
 #if defined(ESP32) // ESP32 has a special SPI pixel-writing function...
   if (connection == TFT_HARD_SPI) {
+#if defined(ADAGFX_ESP32_DMA)
+    if (dmaDevice) {
+      dmaWriteColor(color, len);
+      return;
+    }
+#endif
 #define SPI_MAX_PIXELS_AT_ONCE 32
 #define TMPBUF_LONGWORDS (SPI_MAX_PIXELS_AT_ONCE + 1) / 2
 #define TMPBUF_PIXELS (TMPBUF_LONGWORDS * 2)
@@ -1245,6 +1393,25 @@ void Adafruit_SPITFT::writeColor(uint16_t color, uint32_t len) {
     while (len) {                              // While pixels remain
       xferLen = (bufLen < len) ? bufLen : len; // How many this pass?
       writePixels((uint16_t *)temp, xferLen);
+      len -= xferLen;
+    }
+    return;
+  }
+#elif defined(ARDUINO_ARCH_SPRESENSE)
+  if (connection == TFT_HARD_SPI) {
+#define SPI_MAX_PIXELS_AT_ONCE 1024
+    static uint16_t temp[SPI_MAX_PIXELS_AT_ONCE];
+    uint16_t bufLen =
+        (len < SPI_MAX_PIXELS_AT_ONCE) ? len : SPI_MAX_PIXELS_AT_ONCE;
+    uint16_t xferLen;
+
+    for (uint32_t t = 0; t < bufLen; t++) {
+      temp[t] = color;
+    }
+    // Issue pixels in blocks from temp buffer
+    while (len) {                              // While pixels remain
+      xferLen = (bufLen < len) ? bufLen : len; // How many this pass?
+      writePixels((uint16_t *)temp, xferLen, true, true);
       len -= xferLen;
     }
     return;
@@ -1411,38 +1578,7 @@ void Adafruit_SPITFT::writeColor(uint16_t color, uint32_t len) {
   // All other cases (non-DMA hard SPI, bitbang SPI, parallel)...
 
   if (connection == TFT_HARD_SPI) {
-#if defined(ESP8266)
-    do {
-      uint32_t pixelsThisPass = len;
-      if (pixelsThisPass > 50000)
-        pixelsThisPass = 50000;
-      len -= pixelsThisPass;
-      optimistic_yield(10000); // Yield if 10 ms since last yield
-      while (pixelsThisPass--) {
-        hwspi._spi->write(hi);
-        hwspi._spi->write(lo);
-      }
-    } while (len);
-#elif defined(ARDUINO_ARCH_RP2040)
-    spi_inst_t *pi_spi = hwspi._spi == &SPI ? __SPI0_DEVICE : __SPI1_DEVICE;
-    color = __builtin_bswap16(color);
-
-    while (len--)
-      spi_write_blocking(pi_spi, (uint8_t *)&color, 2);
-#else // !ESP8266 && !ARDUINO_ARCH_RP2040
-    while (len--) {
-#if defined(__AVR__)
-      AVR_WRITESPI(hi);
-      AVR_WRITESPI(lo);
-#elif defined(ESP32)
-      hwspi._spi->write(hi);
-      hwspi._spi->write(lo);
-#else
-      hwspi._spi->transfer(hi);
-      hwspi._spi->transfer(lo);
-#endif
-    }
-#endif // end !ESP8266
+    writeColorHardSPI(color, len);
   } else if (connection == TFT_SOFT_SPI) {
 #if defined(ESP8266)
     do {
@@ -1498,7 +1634,7 @@ void Adafruit_SPITFT::writeColor(uint16_t color, uint32_t len) {
     }
 #endif     // end !ESP8266
   } else { // PARALLEL
-    if (hi == lo) {
+    if (hi == lo || tft8.wide) {
 #if defined(__AVR__)
       len *= 2;
       *tft8.writePort = hi;
@@ -1523,13 +1659,9 @@ void Adafruit_SPITFT::writeColor(uint16_t color, uint32_t len) {
         TFT_WR_STROBE();
         *tft8.writePort = lo;
 #elif defined(USE_FAST_PINIO)
-        if (!tft8.wide) {
-          *tft8.writePort = hi;
-          TFT_WR_STROBE();
-          *tft8.writePort = lo;
-        } else {
-          *(volatile uint16_t *)tft8.writePort = color;
-        }
+        *tft8.writePort = hi;
+        TFT_WR_STROBE();
+        *tft8.writePort = lo;
 #endif
         TFT_WR_STROBE();
       }
@@ -1899,7 +2031,8 @@ void Adafruit_SPITFT::drawRGBBitmap(int16_t x, int16_t y, uint16_t *pcolors,
                                     int16_t w, int16_t h) {
 
   int16_t x2, y2;                 // Lower-right coord
-  if ((x >= _width) ||            // Off-edge right
+  if (!pcolors ||                 // No buffer (e.g. canvas alloc failed)
+      (x >= _width) ||            // Off-edge right
       (y >= _height) ||           // " top
       ((x2 = (x + w - 1)) < 0) || // " left
       ((y2 = (y + h - 1)) < 0))
@@ -1928,6 +2061,102 @@ void Adafruit_SPITFT::drawRGBBitmap(int16_t x, int16_t y, uint16_t *pcolors,
   while (h--) {              // For each (clipped) scanline...
     writePixels(pcolors, w); // Push one (clipped) row
     pcolors += saveW;        // Advance pointer by one full (unclipped) line
+  }
+  endWrite();
+}
+
+/*!
+    @brief  Draw a PROGMEM-resident 1-bit image with foreground and
+            background colors. Same result as the Adafruit_GFX version, but
+            sets the address window once for the whole (clipped) image
+            instead of once per pixel.
+    @param  x       Top left corner horizontal coordinate.
+    @param  y       Top left corner vertical coordinate.
+    @param  bitmap  Byte array with monochrome bitmap, rows padded to whole
+                    bytes, most significant bit first.
+    @param  w       Width of bitmap in pixels.
+    @param  h       Height of bitmap in pixels.
+    @param  color   16-bit 5-6-5 color for set bits.
+    @param  bg      16-bit 5-6-5 color for unset bits.
+*/
+void Adafruit_SPITFT::drawBitmap(int16_t x, int16_t y, const uint8_t bitmap[],
+                                 int16_t w, int16_t h, uint16_t color,
+                                 uint16_t bg) {
+  writeBitmapClipped(x, y, bitmap, true, w, h, color, bg);
+}
+
+/*!
+    @brief  Draw a RAM-resident 1-bit image with foreground and background
+            colors, for example a GFXcanvas1 buffer. Same result as the
+            Adafruit_GFX version, but sets the address window once for the
+            whole (clipped) image instead of once per pixel.
+    @param  x       Top left corner horizontal coordinate.
+    @param  y       Top left corner vertical coordinate.
+    @param  bitmap  Byte array with monochrome bitmap, rows padded to whole
+                    bytes, most significant bit first.
+    @param  w       Width of bitmap in pixels.
+    @param  h       Height of bitmap in pixels.
+    @param  color   16-bit 5-6-5 color for set bits.
+    @param  bg      16-bit 5-6-5 color for unset bits.
+*/
+void Adafruit_SPITFT::drawBitmap(int16_t x, int16_t y, uint8_t *bitmap,
+                                 int16_t w, int16_t h, uint16_t color,
+                                 uint16_t bg) {
+  writeBitmapClipped(x, y, bitmap, false, w, h, color, bg);
+}
+
+/*!
+    @brief  Clip a 1-bit image to the display, then stream it through one
+            address window.
+    @param  x        Top left corner horizontal coordinate.
+    @param  y        Top left corner vertical coordinate.
+    @param  bitmap   Byte array with monochrome bitmap.
+    @param  progmem  true if bitmap is in PROGMEM, false if in RAM.
+    @param  w        Width of bitmap in pixels.
+    @param  h        Height of bitmap in pixels.
+    @param  color    16-bit 5-6-5 color for set bits.
+    @param  bg       16-bit 5-6-5 color for unset bits.
+*/
+void Adafruit_SPITFT::writeBitmapClipped(int16_t x, int16_t y,
+                                         const uint8_t *bitmap, bool progmem,
+                                         int16_t w, int16_t h, uint16_t color,
+                                         uint16_t bg) {
+  int16_t x2, y2;                 // Lower-right coord
+  if (!bitmap ||                  // No buffer (e.g. canvas alloc failed)
+      (x >= _width) ||            // Off-edge right
+      (y >= _height) ||           // " bottom
+      ((x2 = (x + w - 1)) < 0) || // " left
+      ((y2 = (y + h - 1)) < 0))
+    return; // " top
+
+  int16_t byteWidth = (w + 7) / 8; // Bitmap scanline pad = whole byte
+  int16_t bx1 = 0, by1 = 0;        // Clipped top-left within bitmap
+  if (x < 0) {                     // Clip left
+    w += x;
+    bx1 = -x;
+    x = 0;
+  }
+  if (y < 0) { // Clip top
+    h += y;
+    by1 = -y;
+    y = 0;
+  }
+  if (x2 >= _width)
+    w = _width - x; // Clip right
+  if (y2 >= _height)
+    h = _height - y; // Clip bottom
+
+  startWrite();
+  setAddrWindow(x, y, w, h); // Clipped area
+  for (int16_t j = 0; j < h; j++) {
+    const uint8_t *row = bitmap + (int32_t)(by1 + j) * byteWidth;
+    uint8_t b = 0;
+    for (int16_t i = bx1; i < bx1 + w; i++) {
+      if ((i == bx1) || !(i & 7)) // First pixel of row, or next byte
+        b = (progmem ? pgm_read_byte(&row[i / 8]) : row[i / 8]) << (i & 7);
+      SPI_WRITE16((b & 0x80) ? color : bg);
+      b <<= 1;
+    }
   }
   endWrite();
 }
@@ -2178,7 +2407,7 @@ inline void Adafruit_SPITFT::SPI_END_TRANSACTION(void) {
 */
 void Adafruit_SPITFT::spiWrite(uint8_t b) {
   if (connection == TFT_HARD_SPI) {
-#if defined(__AVR__)
+#if defined(__AVR__) && !defined(__LGT8F__)
     AVR_WRITESPI(b);
 #elif defined(ESP8266) || defined(ESP32)
     hwspi._spi->write(b);
@@ -2275,17 +2504,17 @@ uint8_t Adafruit_SPITFT::spiRead(void) {
         *(volatile uint16_t *)tft8.dirClr = 0xFFFF; // Input state
         w = *(volatile uint16_t *)tft8.readPort;    // 16-bit read
         *(volatile uint16_t *)tft8.dirSet = 0xFFFF; // Output state
-#else  // !HAS_PORT_SET_CLR
+#else                // !HAS_PORT_SET_CLR
         *(volatile uint16_t *)tft8.portDir = 0x0000; // Input state
         w = *(volatile uint16_t *)tft8.readPort;     // 16-bit read
         *(volatile uint16_t *)tft8.portDir = 0xFFFF; // Output state
-#endif // end !HAS_PORT_SET_CLR
+#endif               // end !HAS_PORT_SET_CLR
       }
+#endif               // end !__AVR__
       TFT_RD_HIGH(); // Read line HIGH
-#endif // end !__AVR__
-#else  // !USE_FAST_PINIO
+#else                // !USE_FAST_PINIO
       w = 0; // Parallel TFT is NOT SUPPORTED without USE_FAST_PINIO
-#endif // end !USE_FAST_PINIO
+#endif               // end !USE_FAST_PINIO
     }
     return w;
   }
@@ -2462,7 +2691,7 @@ inline bool Adafruit_SPITFT::SPI_MISO_READ(void) {
 */
 void Adafruit_SPITFT::SPI_WRITE16(uint16_t w) {
   if (connection == TFT_HARD_SPI) {
-#if defined(__AVR__)
+#if defined(__AVR__) && !defined(__LGT8F__)
     AVR_WRITESPI(w >> 8);
     AVR_WRITESPI(w);
 #elif defined(ESP8266) || defined(ESP32)
@@ -2471,7 +2700,7 @@ void Adafruit_SPITFT::SPI_WRITE16(uint16_t w) {
     spi_inst_t *pi_spi = hwspi._spi == &SPI ? __SPI0_DEVICE : __SPI1_DEVICE;
     w = __builtin_bswap16(w);
     spi_write_blocking(pi_spi, (uint8_t *)&w, 2);
-#elif defined(ARDUINO_ARCH_RTTHREAD)
+#elif defined(ARDUINO_ARCH_RTTHREAD) || defined(ARDUINO_ARCH_SPRESENSE)
     hwspi._spi->transfer16(w);
 #else
     // MSB, LSB because TFTs are generally big-endian
@@ -2518,7 +2747,7 @@ void Adafruit_SPITFT::SPI_WRITE16(uint16_t w) {
 */
 void Adafruit_SPITFT::SPI_WRITE32(uint32_t l) {
   if (connection == TFT_HARD_SPI) {
-#if defined(__AVR__)
+#if defined(__AVR__) && !defined(__LGT8F__)
     AVR_WRITESPI(l >> 24);
     AVR_WRITESPI(l >> 16);
     AVR_WRITESPI(l >> 8);

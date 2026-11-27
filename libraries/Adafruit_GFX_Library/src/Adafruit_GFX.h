@@ -19,6 +19,11 @@ class Adafruit_GFX : public Print {
 
 public:
   Adafruit_GFX(int16_t w, int16_t h); // Constructor
+#if !defined(__AVR__)
+  // Virtual so deleting a canvas or display through an Adafruit_GFX pointer
+  // frees it. Skipped on AVR, where it links malloc/free into every sketch.
+  virtual ~Adafruit_GFX() {}
+#endif
 
   /**********************************************************************/
   /*!
@@ -43,6 +48,8 @@ public:
   virtual void writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
                          uint16_t color);
   virtual void endWrite(void);
+  virtual void clearDisplay(void);
+  virtual void display(void);
 
   // CONTROL API
   // These MAY be overridden by the subclass to provide device-specific
@@ -73,6 +80,8 @@ public:
   void fillCircle(int16_t x0, int16_t y0, int16_t r, uint16_t color);
   void fillCircleHelper(int16_t x0, int16_t y0, int16_t r, uint8_t cornername,
                         int16_t delta, uint16_t color);
+  void fillQuarterCircle(int16_t x0, int16_t y0, int16_t r, uint8_t corners,
+                         uint16_t color);
   void drawEllipse(int16_t x0, int16_t y0, int16_t rw, int16_t rh,
                    uint16_t color);
   void fillEllipse(int16_t x0, int16_t y0, int16_t rw, int16_t rh,
@@ -100,6 +109,8 @@ public:
                   uint16_t color, uint16_t bg);
   void drawXBitmap(int16_t x, int16_t y, const uint8_t bitmap[], int16_t w,
                    int16_t h, uint16_t color);
+  void drawXBitmap(int16_t x, int16_t y, const uint8_t bitmap[], int16_t w,
+                   int16_t h, uint16_t color, uint16_t bg);
   void drawGrayscaleBitmap(int16_t x, int16_t y, const uint8_t bitmap[],
                            int16_t w, int16_t h);
   void drawGrayscaleBitmap(int16_t x, int16_t y, uint8_t *bitmap, int16_t w,
@@ -116,19 +127,49 @@ public:
                      const uint8_t mask[], int16_t w, int16_t h);
   void drawRGBBitmap(int16_t x, int16_t y, uint16_t *bitmap, uint8_t *mask,
                      int16_t w, int16_t h);
-  void drawChar(int16_t x, int16_t y, unsigned char c, uint16_t color,
-                uint16_t bg, uint8_t size);
-  void drawChar(int16_t x, int16_t y, unsigned char c, uint16_t color,
-                uint16_t bg, uint8_t size_x, uint8_t size_y);
+  void drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, uint16_t bg,
+                uint8_t size);
+  void drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, uint16_t bg,
+                uint8_t size_x, uint8_t size_y);
   void getTextBounds(const char *string, int16_t x, int16_t y, int16_t *x1,
-                     int16_t *y1, uint16_t *w, uint16_t *h);
+                     int16_t *y1, uint16_t *w, uint16_t *h, int16_t *xF = NULL,
+                     int16_t *yF = NULL);
   void getTextBounds(const __FlashStringHelper *s, int16_t x, int16_t y,
-                     int16_t *x1, int16_t *y1, uint16_t *w, uint16_t *h);
+                     int16_t *x1, int16_t *y1, uint16_t *w, uint16_t *h,
+                     int16_t *xF = NULL, int16_t *yF = NULL);
   void getTextBounds(const String &str, int16_t x, int16_t y, int16_t *x1,
-                     int16_t *y1, uint16_t *w, uint16_t *h);
+                     int16_t *y1, uint16_t *w, uint16_t *h, int16_t *xF = NULL,
+                     int16_t *yF = NULL);
   void setTextSize(uint8_t s);
   void setTextSize(uint8_t sx, uint8_t sy);
   void setFont(const GFXfont *f = NULL);
+
+  // Serial UTF-8 decoder
+  uint16_t decodeUTF8(uint8_t c);
+
+  /**********************************************************************/
+  /*!
+    @brief  Get GFX font
+    @returns  GFX font
+  */
+  /**********************************************************************/
+  GFXfont *getFont() const { return gfxFont; }
+
+  /**********************************************************************/
+  /*!
+    @brief  Get text size multiplier x
+    @returns text size multiplier x
+  */
+  /**********************************************************************/
+  uint8_t getTextSizeX() const { return textsize_x; }
+
+  /**********************************************************************/
+  /*!
+    @brief  Get text size multiplier y
+    @returns text size multiplier y
+  */
+  /**********************************************************************/
+  uint8_t getTextSizeY() const { return textsize_y; }
 
   /**********************************************************************/
   /*!
@@ -141,6 +182,22 @@ public:
     cursor_x = x;
     cursor_y = y;
   }
+
+  /**********************************************************************/
+  /*!
+    @brief  Set text cursor X location, leaving Y as is
+    @param  x    X coordinate in pixels
+  */
+  /**********************************************************************/
+  void setCursorX(int16_t x) { cursor_x = x; }
+
+  /**********************************************************************/
+  /*!
+    @brief  Set text cursor Y location, leaving X as is
+    @param  y    Y coordinate in pixels
+  */
+  /**********************************************************************/
+  void setCursorY(int16_t y) { cursor_y = y; }
 
   /**********************************************************************/
   /*!
@@ -166,6 +223,22 @@ public:
 
   /**********************************************************************/
   /*!
+    @brief  Get text color
+    @returns text color
+  */
+  /**********************************************************************/
+  uint16_t getTextColor() const { return textcolor; }
+
+  /**********************************************************************/
+  /*!
+    @brief  Get text background color
+    @returns text background color
+  */
+  /**********************************************************************/
+  uint16_t getTextBgColor() const { return textbgcolor; }
+
+  /**********************************************************************/
+  /*!
   @brief  Set whether text that is too long for the screen width should
           automatically wrap around to the next line (else clip right).
   @param  w  true for wrapping, false for clipping
@@ -188,6 +261,19 @@ public:
   */
   /**********************************************************************/
   void cp437(bool x = true) { _cp437 = x; }
+
+  /**********************************************************************/
+  /*!
+    @brief  Turn UTF-8 decoding of printed text on or off. Off by default.
+            Code points up to U+FFFF (the Basic Multilingual Plane) are
+            drawn. Others, and invalid bytes, draw nothing. Use a custom
+            font made with fontconvert that covers the code points. A font
+            holds every code point from its first to its last, and at most
+            64 KB of glyph bitmaps.
+    @param  x  true to decode UTF-8, false for one byte per character
+  */
+  /**********************************************************************/
+  void utf8(bool x = true) { _utf8 = x; }
 
   using Print::write;
 #if ARDUINO >= 100
@@ -220,6 +306,63 @@ public:
   /************************************************************************/
   uint8_t getRotation(void) const { return rotation; }
 
+  /************************************************************************/
+  /*!
+    @brief  Convert rotated (drawing) coordinates to physical, unrotated
+            display coordinates for the current rotation
+    @param  x  Pointer to x coordinate, converted in place
+    @param  y  Pointer to y coordinate, converted in place
+  */
+  /************************************************************************/
+  [[gnu::always_inline]] void applyRotation(int16_t *x, int16_t *y) const {
+    int16_t t;
+    switch (rotation) {
+    case 1:
+      t = *x;
+      *x = WIDTH - 1 - *y;
+      *y = t;
+      break;
+    case 2:
+      *x = WIDTH - 1 - *x;
+      *y = HEIGHT - 1 - *y;
+      break;
+    case 3:
+      t = *x;
+      *x = *y;
+      *y = HEIGHT - 1 - t;
+      break;
+    }
+  }
+
+  /************************************************************************/
+  /*!
+    @brief  Convert physical, unrotated display coordinates (such as a raw
+            touch point) to rotated (drawing) coordinates. Inverse of
+            applyRotation().
+    @param  x  Pointer to x coordinate, converted in place
+    @param  y  Pointer to y coordinate, converted in place
+  */
+  /************************************************************************/
+  void undoRotation(int16_t *x, int16_t *y) const {
+    int16_t t;
+    switch (rotation) {
+    case 1:
+      t = *x;
+      *x = *y;
+      *y = WIDTH - 1 - t;
+      break;
+    case 2:
+      *x = WIDTH - 1 - *x;
+      *y = HEIGHT - 1 - *y;
+      break;
+    case 3:
+      t = *x;
+      *x = HEIGHT - 1 - *y;
+      *y = t;
+      break;
+    }
+  }
+
   // get current cursor position (get rotation safe maximum values,
   // using: width() for x, height() for y)
   /************************************************************************/
@@ -239,7 +382,7 @@ public:
   int16_t getCursorY(void) const { return cursor_y; };
 
 protected:
-  void charBounds(unsigned char c, int16_t *x, int16_t *y, int16_t *minx,
+  void charBounds(uint16_t c, int16_t *x, int16_t *y, int16_t *minx,
                   int16_t *miny, int16_t *maxx, int16_t *maxy);
   int16_t WIDTH;        ///< This is the 'raw' display width - never changes
   int16_t HEIGHT;       ///< This is the 'raw' display height - never changes
@@ -254,7 +397,11 @@ protected:
   uint8_t rotation;     ///< Display rotation (0 thru 3)
   bool wrap;            ///< If set, 'wrap' text at right edge of display
   bool _cp437;          ///< If set, use correct CP437 charset (default is off)
+  bool _utf8;           ///< If set, use correct UTF-8 charset (default is off)
   GFXfont *gfxFont;     ///< Pointer to special font
+
+  uint8_t decoderState = 0;   ///< UTF-8 decoder state
+  uint32_t decoderBuffer = 0; ///< Code point being decoded
 };
 
 /// A simple drawn button UI element
@@ -265,18 +412,18 @@ public:
   // "Classic" initButton() uses center & size
   void initButton(Adafruit_GFX *gfx, int16_t x, int16_t y, uint16_t w,
                   uint16_t h, uint16_t outline, uint16_t fill,
-                  uint16_t textcolor, char *label, uint8_t textsize);
+                  uint16_t textcolor, const char *label, uint8_t textsize);
   void initButton(Adafruit_GFX *gfx, int16_t x, int16_t y, uint16_t w,
                   uint16_t h, uint16_t outline, uint16_t fill,
-                  uint16_t textcolor, char *label, uint8_t textsize_x,
+                  uint16_t textcolor, const char *label, uint8_t textsize_x,
                   uint8_t textsize_y);
   // New/alt initButton() uses upper-left corner & size
   void initButtonUL(Adafruit_GFX *gfx, int16_t x1, int16_t y1, uint16_t w,
                     uint16_t h, uint16_t outline, uint16_t fill,
-                    uint16_t textcolor, char *label, uint8_t textsize);
+                    uint16_t textcolor, const char *label, uint8_t textsize);
   void initButtonUL(Adafruit_GFX *gfx, int16_t x1, int16_t y1, uint16_t w,
                     uint16_t h, uint16_t outline, uint16_t fill,
-                    uint16_t textcolor, char *label, uint8_t textsize_x,
+                    uint16_t textcolor, const char *label, uint8_t textsize_x,
                     uint8_t textsize_y);
   void drawButton(bool inverted = false);
   bool contains(int16_t x, int16_t y);
@@ -302,6 +449,16 @@ public:
   */
   /**********************************************************************/
   bool isPressed(void) { return currstate; };
+
+  /**********************************************************************/
+  /*!
+    @brief    Get the label text
+    @returns  the const char pointer of the button label
+  */
+  /**********************************************************************/
+  const char *getLabel(void) const { return _label; };
+
+  void setLabel(const char *label);
 
 private:
   Adafruit_GFX *_gfx;
@@ -342,6 +499,9 @@ protected:
                      ///< nothing
 
 private:
+  // No copies: the copy and the original would both free the buffer
+  GFXcanvas1(const GFXcanvas1 &) = delete;
+  GFXcanvas1 &operator=(const GFXcanvas1 &) = delete;
 #ifdef __AVR__
   // Bitmask tables of 0x80>>X and ~(0x80>>X), because X>>Y is slow on AVR
   static const uint8_t PROGMEM GFXsetBit[], GFXclrBit[];
@@ -373,6 +533,11 @@ protected:
   uint8_t *buffer;   ///< Raster data: no longer private, allow subclass access
   bool buffer_owned; ///< If true, destructor will free buffer, else it will do
                      ///< nothing
+
+private:
+  // No copies: the copy and the original would both free the buffer
+  GFXcanvas8(const GFXcanvas8 &) = delete;
+  GFXcanvas8 &operator=(const GFXcanvas8 &) = delete;
 };
 
 ///  A GFX 16-bit canvas context for graphics
@@ -401,6 +566,11 @@ protected:
   uint16_t *buffer;  ///< Raster data: no longer private, allow subclass access
   bool buffer_owned; ///< If true, destructor will free buffer, else it will do
                      ///< nothing
+
+private:
+  // No copies: the copy and the original would both free the buffer
+  GFXcanvas16(const GFXcanvas16 &) = delete;
+  GFXcanvas16 &operator=(const GFXcanvas16 &) = delete;
 };
 
 #endif // _ADAFRUIT_GFX_H

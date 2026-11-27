@@ -62,7 +62,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #define pgm_read_pointer(addr) ((void *)pgm_read_word(addr))
 #endif
 
-inline GFXglyph *pgm_read_glyph_ptr(const GFXfont *gfxFont, uint8_t c) {
+inline GFXglyph *pgm_read_glyph_ptr(const GFXfont *gfxFont, uint16_t c) {
 #ifdef __AVR__
   return &(((GFXglyph *)pgm_read_pointer(&gfxFont->glyph))[c]);
 #else
@@ -101,7 +101,7 @@ inline uint8_t *pgm_read_bitmap_ptr(const GFXfont *gfxFont) {
 
 /**************************************************************************/
 /*!
-   @brief    Instatiate a GFX context for graphics! Can only be done by a
+   @brief    Instantiate a GFX context for graphics! Can only be done by a
    superclass
    @param    w   Display width, in pixels
    @param    h   Display height, in pixels
@@ -116,12 +116,13 @@ Adafruit_GFX::Adafruit_GFX(int16_t w, int16_t h) : WIDTH(w), HEIGHT(h) {
   textcolor = textbgcolor = 0xFFFF;
   wrap = true;
   _cp437 = false;
+  _utf8 = false;
   gfxFont = NULL;
 }
 
 /**************************************************************************/
 /*!
-   @brief    Write a line.  Bresenham's algorithm - thx wikpedia
+   @brief    Write a line.  Bresenham's algorithm - thx Wikipedia
     @param    x0  Start point x coordinate
     @param    y0  Start point y coordinate
     @param    x1  End point x coordinate
@@ -171,6 +172,20 @@ void Adafruit_GFX::writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
     }
   }
 }
+
+/**************************************************************************/
+/*!
+   @brief    Clear the display, overwrite in subclasses.
+*/
+/**************************************************************************/
+void Adafruit_GFX::clearDisplay() {}
+
+/**************************************************************************/
+/*!
+   @brief    Update the display, overwrite in subclasses.
+*/
+/**************************************************************************/
+void Adafruit_GFX::display() {}
 
 /**************************************************************************/
 /*!
@@ -527,6 +542,7 @@ void Adafruit_GFX::drawCircleHelper(int16_t x0, int16_t y0, int16_t r,
   int16_t x = 0;
   int16_t y = r;
 
+  startWrite();
   while (x < y) {
     if (f >= 0) {
       y--;
@@ -553,6 +569,7 @@ void Adafruit_GFX::drawCircleHelper(int16_t x0, int16_t y0, int16_t r,
       writePixel(x0 - x, y0 - y, color);
     }
   }
+  endWrite();
 }
 
 /**************************************************************************/
@@ -568,8 +585,8 @@ void Adafruit_GFX::fillCircle(int16_t x0, int16_t y0, int16_t r,
                               uint16_t color) {
   startWrite();
   writeFastVLine(x0, y0 - r, 2 * r + 1, color);
-  fillCircleHelper(x0, y0, r, 3, 0, color);
   endWrite();
+  fillCircleHelper(x0, y0, r, 3, 0, color);
 }
 
 /**************************************************************************/
@@ -579,7 +596,7 @@ void Adafruit_GFX::fillCircle(int16_t x0, int16_t y0, int16_t r,
     @param  y0       Center-point y coordinate
     @param  r        Radius of circle
     @param  corners  Mask bits indicating which sides of the circle we are
-                     doing, left (1) and/or right (2)
+                     doing, right (1) and/or left (2)
     @param  delta    Offset from center-point, used for round-rects
     @param  color    16-bit 5-6-5 Color to fill with
 */
@@ -598,6 +615,7 @@ void Adafruit_GFX::fillCircleHelper(int16_t x0, int16_t y0, int16_t r,
 
   delta++; // Avoid some +1's in the loop
 
+  startWrite();
   while (x < y) {
     if (f >= 0) {
       y--;
@@ -624,6 +642,74 @@ void Adafruit_GFX::fillCircleHelper(int16_t x0, int16_t y0, int16_t r,
     }
     px = x;
   }
+  endWrite();
+}
+
+/**************************************************************************/
+/*!
+    @brief  Quarter-circle drawer with fill.
+    @param  x0       Center-point x coordinate
+    @param  y0       Center-point y coordinate
+    @param  r        Radius of circle
+    @param  corners  Mask bits 0x1, 0x2, 0x4, and 0x8 to indicate which quarters
+                     of the circle to fill: 0x1 = top-left, 0x2 = top-right,
+                     0x4 = bottom-right, 0x8 = bottom-left
+    @param  color    16-bit 5-6-5 Color to fill with
+*/
+/**************************************************************************/
+void Adafruit_GFX::fillQuarterCircle(int16_t x0, int16_t y0, int16_t r,
+                                     uint8_t corners, uint16_t color) {
+
+  int16_t f = 1 - r;
+  int16_t ddF_x = 1;
+  int16_t ddF_y = -2 * r;
+  int16_t x = 0;
+  int16_t y = r;
+  int16_t px = x;
+  int16_t py = y;
+
+  startWrite();
+
+  if (corners & (0x2 | 0x1))
+    writeFastVLine(x0, y0 - r, r + 1, color);
+  if (corners & (0x8 | 0x4))
+    writeFastVLine(x0, y0, r + 1, color);
+
+  while (x < y) {
+    if (f >= 0) {
+      y--;
+      ddF_y += 2;
+      f += ddF_y;
+    }
+    x++;
+    ddF_x += 2;
+    f += ddF_x;
+
+    if (x < (y + 1)) {
+      if (corners & 0x4)
+        writeFastVLine(x0 + x, y0, y + 1, color);
+      if (corners & 0x2)
+        writeFastVLine(x0 + x, y0 - y, y + 1, color);
+      if (corners & 0x8)
+        writeFastVLine(x0 - x, y0, y + 1, color);
+      if (corners & 0x1)
+        writeFastVLine(x0 - x, y0 - y, y + 1, color);
+    }
+    if (y != py) {
+      if (corners & 0x4)
+        writeFastVLine(x0 + py, y0, px + 1, color);
+      if (corners & 0x2)
+        writeFastVLine(x0 + py, y0 - px, px + 1, color);
+      if (corners & 0x8)
+        writeFastVLine(x0 - py, y0, px + 1, color);
+      if (corners & 0x1)
+        writeFastVLine(x0 - py, y0 - px, px + 1, color);
+      py = y;
+    }
+    px = x;
+  }
+
+  endWrite();
 }
 
 /**************************************************************************/
@@ -668,12 +754,12 @@ void Adafruit_GFX::drawRoundRect(int16_t x, int16_t y, int16_t w, int16_t h,
   writeFastHLine(x + r, y + h - 1, w - 2 * r, color); // Bottom
   writeFastVLine(x, y + r, h - 2 * r, color);         // Left
   writeFastVLine(x + w - 1, y + r, h - 2 * r, color); // Right
-  // draw four corners
+  endWrite();
+  // draw four corners (helpers open their own transaction)
   drawCircleHelper(x + r, y + r, r, 1, color);
   drawCircleHelper(x + w - r - 1, y + r, r, 2, color);
   drawCircleHelper(x + w - r - 1, y + h - r - 1, r, 4, color);
   drawCircleHelper(x + r, y + h - r - 1, r, 8, color);
-  endWrite();
 }
 
 /**************************************************************************/
@@ -695,10 +781,10 @@ void Adafruit_GFX::fillRoundRect(int16_t x, int16_t y, int16_t w, int16_t h,
   // smarter version
   startWrite();
   writeFillRect(x + r, y, w - 2 * r, h, color);
-  // draw four corners
+  endWrite();
+  // draw four corners (helpers open their own transaction)
   fillCircleHelper(x + w - r - 1, y + r, r, 1, h - 2 * r - 1, color);
   fillCircleHelper(x + r, y + r, r, 2, h - 2 * r - 1, color);
-  endWrite();
 }
 
 /**************************************************************************/
@@ -1129,6 +1215,44 @@ void Adafruit_GFX::drawXBitmap(int16_t x, int16_t y, const uint8_t bitmap[],
 
 /**************************************************************************/
 /*!
+   @brief      Draw PROGMEM-resident XBitMap Files (*.xbm), exported from GIMP.
+   Usage: Export from GIMP to *.xbm, rename *.xbm to *.c and open in editor.
+   C Array can be directly used with this function.
+   There is no RAM-resident version of this function; if generating bitmaps
+   in RAM, use the format defined by drawBitmap() and call that instead.
+    @param    x   Top left corner x coordinate
+    @param    y   Top left corner y coordinate
+    @param    bitmap  byte array with monochrome bitmap
+    @param    w   Width of bitmap in pixels
+    @param    h   Height of bitmap in pixels
+    @param    color 16-bit 5-6-5 Color to draw pixels with
+    @param    bg 16-bit 5-6-5 Color to draw background with
+*/
+/**************************************************************************/
+void Adafruit_GFX::drawXBitmap(int16_t x, int16_t y, const uint8_t bitmap[],
+                               int16_t w, int16_t h, uint16_t color,
+                               uint16_t bg) {
+
+  int16_t byteWidth = (w + 7) / 8; // Bitmap scanline pad = whole byte
+  uint8_t byte = 0;
+
+  startWrite();
+  for (int16_t j = 0; j < h; j++, y++) {
+    for (int16_t i = 0; i < w; i++) {
+      if (i & 7)
+        byte >>= 1;
+      else
+        byte = pgm_read_byte(&bitmap[j * byteWidth + i / 8]);
+      // Nearly identical to drawBitmap(), only the bit order
+      // is reversed here (left-to-right = LSB to MSB):
+      writePixel(x + i, y, (byte & 0x01) ? color : bg);
+    }
+  }
+  endWrite();
+}
+
+/**************************************************************************/
+/*!
    @brief   Draw a PROGMEM-resident 8-bit image (grayscale) at the specified
    (x,y) pos. Specifically for 8-bit display devices such as IS31FL3731; no
    color reduction/expansion is performed.
@@ -1214,7 +1338,7 @@ void Adafruit_GFX::drawGrayscaleBitmap(int16_t x, int16_t y,
 /*!
    @brief   Draw a RAM-resident 8-bit image (grayscale) with a 1-bit mask
    (set bits = opaque, unset bits = clear) at the specified (x,y) position.
-   BOTH buffers (grayscale and mask) must be RAM-residentt, no mix-and-match
+   BOTH buffers (grayscale and mask) must be RAM-resident, no mix-and-match
    Specifically for 8-bit display devices such as IS31FL3731; no color
    reduction/expansion is performed.
     @param    x   Top left corner x coordinate
@@ -1362,15 +1486,16 @@ void Adafruit_GFX::drawRGBBitmap(int16_t x, int16_t y, uint16_t *bitmap,
    @brief   Draw a single character
     @param    x   Bottom left corner x coordinate
     @param    y   Bottom left corner y coordinate
-    @param    c   The 8-bit font-indexed character (likely ascii)
-    @param    color 16-bit 5-6-5 Color to draw chraracter with
+    @param    c   The font-indexed character (likely ascii, or a code
+                  point with utf8() on)
+    @param    color 16-bit 5-6-5 Color to draw character with
     @param    bg 16-bit 5-6-5 Color to fill background with (if same as color,
    no background)
     @param    size  Font magnification level, 1 is 'original' size
 */
 /**************************************************************************/
-void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
-                            uint16_t color, uint16_t bg, uint8_t size) {
+void Adafruit_GFX::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color,
+                            uint16_t bg, uint8_t size) {
   drawChar(x, y, c, color, bg, size, size);
 }
 
@@ -1380,19 +1505,25 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
    @brief   Draw a single character
     @param    x   Bottom left corner x coordinate
     @param    y   Bottom left corner y coordinate
-    @param    c   The 8-bit font-indexed character (likely ascii)
-    @param    color 16-bit 5-6-5 Color to draw chraracter with
+    @param    c   The font-indexed character (likely ascii, or a code
+                  point with utf8() on)
+    @param    color 16-bit 5-6-5 Color to draw character with
     @param    bg 16-bit 5-6-5 Color to fill background with (if same as color,
    no background)
     @param    size_x  Font magnification level in X-axis, 1 is 'original' size
     @param    size_y  Font magnification level in Y-axis, 1 is 'original' size
 */
 /**************************************************************************/
-void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
-                            uint16_t color, uint16_t bg, uint8_t size_x,
-                            uint8_t size_y) {
+void Adafruit_GFX::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color,
+                            uint16_t bg, uint8_t size_x, uint8_t size_y) {
+
+  if (!_utf8)
+    c &= 0xFF; // A signed char arrives sign-extended, keep the old 8 bits
 
   if (!gfxFont) { // 'Classic' built-in font
+
+    if (c > 255)
+      return; // The built-in font has 256 characters
 
     if ((x >= _width) ||              // Clip right
         (y >= _height) ||             // Clip bottom
@@ -1404,20 +1535,34 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
       c++; // Handle 'classic' charset behavior
 
     startWrite();
-    for (int8_t i = 0; i < 5; i++) { // Char bitmap = 5 columns
+    int8_t rp = 0, rb = 0; // Count sequential FG and BG pixels in column
+    for (int8_t i = 0; i < 5; i++, rp = 0, rb = 0) { // Char bitmap = 5 columns
       uint8_t line = pgm_read_byte(&font[c * 5 + i]);
       for (int8_t j = 0; j < 8; j++, line >>= 1) {
         if (line & 1) {
-          if (size_x == 1 && size_y == 1)
-            writePixel(x + i, y + j, color);
-          else
-            writeFillRect(x + i * size_x, y + j * size_y, size_x, size_y,
-                          color);
+          rp++;
+          if (!(1 & (line >> 1)) ||
+              j == 7) { // write sequential pixels with writeFillRect
+            if (rp == 1 && size_x == 1 && size_y == 1) {
+              writePixel(x + i, y + j, color);
+            } else if (rp > 0) {
+              writeFillRect(x + i * size_x, y + (j - (rp - 1)) * size_y, size_x,
+                            size_y * rp, color);
+            }
+            rp = 0;
+          }
         } else if (bg != color) {
-          if (size_x == 1 && size_y == 1)
-            writePixel(x + i, y + j, bg);
-          else
-            writeFillRect(x + i * size_x, y + j * size_y, size_x, size_y, bg);
+          rb++;
+          if (1 & (line >> 1) ||
+              j == 7) { // write sequential pixels with writeFillRect
+            if (rb == 1 && size_x == 1 && size_y == 1) {
+              writePixel(x + i, y + j, bg);
+            } else if (rb > 0) {
+              writeFillRect(x + i * size_x, y + (j - (rb - 1)) * size_y, size_x,
+                            size_y * rb, bg);
+            }
+            rb = 0;
+          }
         }
       }
     }
@@ -1435,7 +1580,7 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
     // newlines, returns, non-printable characters, etc.  Calling
     // drawChar() directly with 'bad' characters of font may cause mayhem!
 
-    c -= (uint8_t)pgm_read_word(&gfxFont->first);
+    c -= pgm_read_word(&gfxFont->first);
     GFXglyph *glyph = pgm_read_glyph_ptr(gfxFont, c);
     uint8_t *bitmap = pgm_read_bitmap_ptr(gfxFont);
 
@@ -1451,7 +1596,12 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
       yo16 = yo;
     }
 
-    // Todo: Add character clipping here
+    // Skip glyphs that are entirely off-screen
+    int16_t gx = x + xo * size_x, gy = y + yo * size_y;
+    if ((gx >= _width) || (gy >= _height) || // Clip right, bottom
+        ((gx + w * size_x - 1) < 0) ||       // Clip left
+        ((gy + h * size_y - 1) < 0))         // Clip top
+      return;
 
     // NOTE: THERE IS NO 'BACKGROUND' COLOR OPTION ON CUSTOM FONTS.
     // THIS IS ON PURPOSE AND BY DESIGN.  The background color feature
@@ -1462,7 +1612,7 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
     // may overlap).  To replace previously-drawn text when using a custom
     // font, use the getTextBounds() function to determine the smallest
     // rectangle encompassing a string, erase the area with fillRect(),
-    // then draw new text.  This WILL infortunately 'blink' the text, but
+    // then draw new text.  This WILL unfortunately 'blink' the text, but
     // is unavoidable.  Drawing 'background' pixels will NOT fix this,
     // only creates a new set of problems.  Have an idea to work around
     // this (a canvas object type for MCUs that can afford the RAM and
@@ -1490,15 +1640,61 @@ void Adafruit_GFX::drawChar(int16_t x, int16_t y, unsigned char c,
 
   } // End classic vs custom font
 }
+
+/**************************************************************************/
+/*!
+    @brief  Decode UTF-8 one byte at a time.
+    @param  c  The next byte of UTF-8 text.
+    @returns   The code point once a character is complete. 0 while more
+               bytes are needed, and for code points above U+FFFF or invalid
+               bytes, which draw nothing.
+*/
+/**************************************************************************/
+uint16_t Adafruit_GFX::decodeUTF8(uint8_t c) {
+  if (c < 0x80) { // ASCII
+    decoderState = 0;
+    return c;
+  }
+  if ((c & 0xC0) == 0x80) { // Continuation byte
+    if (decoderState == 0)
+      return 0; // Not part of a character
+    decoderBuffer = (decoderBuffer << 6) | (c & 0x3F);
+    if (--decoderState)
+      return 0; // More bytes to come
+    return (decoderBuffer > 0xFFFF) ? 0 : decoderBuffer;
+  }
+  if ((c & 0xE0) == 0xC0) { // Start of a 2-byte character
+    decoderBuffer = c & 0x1F;
+    decoderState = 1;
+  } else if ((c & 0xF0) == 0xE0) { // 3 bytes
+    decoderBuffer = c & 0x0F;
+    decoderState = 2;
+  } else if ((c & 0xF8) == 0xF0) { // 4 bytes, above U+FFFF
+    decoderBuffer = c & 0x07;
+    decoderState = 3;
+  } else { // Not valid in UTF-8
+    decoderState = 0;
+  }
+  return 0;
+}
+
 /**************************************************************************/
 /*!
     @brief  Print one byte/character of data, used to support print()
-    @param  c  The 8-bit ascii character to write
+    @param  data  The next byte of text, ascii or UTF-8 with utf8() on
 */
 /**************************************************************************/
-size_t Adafruit_GFX::write(uint8_t c) {
-  if (!gfxFont) { // 'Classic' built-in font
+size_t Adafruit_GFX::write(uint8_t data) {
+  uint16_t c = data;
+  if (_utf8) {
+    c = decodeUTF8(data);
+    if (c == 0)
+      return 1; // Partial or invalid UTF-8, nothing to draw yet
+  }
 
+  if (!gfxFont) { // 'Classic' built-in font
+    if (c > 255)
+      return 1;                   // Stop 16 bit characters
     if (c == '\n') {              // Newline?
       cursor_x = 0;               // Reset x to zero,
       cursor_y += textsize_y * 8; // advance y one line
@@ -1596,13 +1792,13 @@ void Adafruit_GFX::setFont(const GFXfont *f) {
   if (f) {          // Font struct pointer passed in?
     if (!gfxFont) { // And no current font struct?
       // Switching from classic to new font behavior.
-      // Move cursor pos down 6 pixels so it's on baseline.
-      cursor_y += 6;
+      // Move cursor down to the classic font baseline (6 rows, scaled).
+      cursor_y += 6 * textsize_y;
     }
   } else if (gfxFont) { // NULL passed.  Current font struct defined?
     // Switching from new to classic font behavior.
-    // Move cursor pos up 6 pixels so it's at top-left of char.
-    cursor_y -= 6;
+    // Move cursor up to the top-left of a classic char (6 rows, scaled).
+    cursor_y -= 6 * textsize_y;
   }
   gfxFont = (GFXfont *)f;
 }
@@ -1613,10 +1809,10 @@ void Adafruit_GFX::setFont(const GFXfont *f) {
             Broke this out as it's used by both the PROGMEM- and RAM-resident
             getTextBounds() functions.
     @param  c     The ASCII character in question
-    @param  x     Pointer to x location of character. Value is modified by
-                  this function to advance to next character.
-    @param  y     Pointer to y location of character. Value is modified by
-                  this function to advance to next character.
+    @param  x     Pointer to x cursor position of character. Value is modified
+                  by this function to advance to next character.
+    @param  y     Pointer to y cursor position of character. Value is modified
+                  by this function to advance to next character.
     @param  minx  Pointer to minimum X coordinate, passed in to AND returned
                   by this function -- this is used to incrementally build a
                   bounding rectangle for a string.
@@ -1625,9 +1821,8 @@ void Adafruit_GFX::setFont(const GFXfont *f) {
     @param  maxy  Pointer to maximum Y coord, passed in AND returned.
 */
 /**************************************************************************/
-void Adafruit_GFX::charBounds(unsigned char c, int16_t *x, int16_t *y,
-                              int16_t *minx, int16_t *miny, int16_t *maxx,
-                              int16_t *maxy) {
+void Adafruit_GFX::charBounds(uint16_t c, int16_t *x, int16_t *y, int16_t *minx,
+                              int16_t *miny, int16_t *maxx, int16_t *maxy) {
 
   if (gfxFont) {
 
@@ -1668,8 +1863,8 @@ void Adafruit_GFX::charBounds(unsigned char c, int16_t *x, int16_t *y,
     if (c == '\n') {        // Newline?
       *x = 0;               // Reset x to zero,
       *y += textsize_y * 8; // advance y one line
-      // min/max x/y unchaged -- that waits for next 'normal' character
-    } else if (c != '\r') { // Normal char; ignore carriage returns
+      // min/max x/y unchanged -- that waits for next 'normal' character
+    } else if ((c != '\r') && (c <= 255)) { // Skip CR, as write() does
       if (wrap && ((*x + textsize_x * 6) > _width)) { // Off right?
         *x = 0;                                       // Reset x to zero,
         *y += textsize_y * 8;                         // advance y one line
@@ -1692,62 +1887,147 @@ void Adafruit_GFX::charBounds(unsigned char c, int16_t *x, int16_t *y,
 /**************************************************************************/
 /*!
     @brief  Helper to determine size of a string with current font/size.
-            Pass string and a cursor position, returns UL corner and W,H.
-    @param  str  The ASCII string to measure
-    @param  x    The current cursor X
-    @param  y    The current cursor Y
-    @param  x1   The boundary X coordinate, returned by function
-    @param  y1   The boundary Y coordinate, returned by function
-    @param  w    The boundary width, returned by function
-    @param  h    The boundary height, returned by function
+            Pass string and a cursor position, returns UL corner, baseline Y,
+            and W,H.
+    @param  str  ASCII string to measure
+    @param  x    Starting cursor X (left side, first character)
+    @param  y    Starting cursor Y (on baseline, first character)
+    @param  x1   Left text boundary X coordinate, returned by function
+                 (may be NULL)
+    @param  y1   Top text boundary Y coordinate, returned by function
+                 (may be NULL)
+    @param  w    Text boundary width, returned by function (may be NULL)
+    @param  h    Text boundary height, returned by function (may be NULL)
+    @param  xF   Ending cursor X (right side of baseline, last char), if not
+                 NULL
+    @param  yF   Ending cursor Y (on baseline, last char), returned if not NULL
+    @note        The values of (x, y) on call to this function actually don't
+                 matter to it; they are simply incremented past the string
+                 bounds. However, they COULD BE the CURSOR POSITION used in a
+                 call to setCursor(). More often, the reason for calling this
+                 function is to get the text size so that the starting cursor
+                 position can be adjusted (e.g. for center alignment), so the
+                 cursor position is unknown when this function is called, and
+                 (x, y) can really just be arbitrary values.
+                 Since the returned (x1, y1) values are the coords of the upper
+                 left corner of the text boundary box, then the correct CURSOR
+                 position to use with setCursor() when printing the text, if
+                 the upper-left corner of the text is to be at position (X1,Y1)
+                 (which may or may not equal the (x, y) arguments to this
+                 function), is:
+                      (X1+x-x1, Y1+y-y1)
+                 Suppose (x, y) are indeed set to (X1, Y1) when calling this
+                 function. In that case (x-x1) and (y-y1) will evaluate to a
+                 small positive or negative integer, possibly 0 but not always
+                 0, and adding that small integer to X1 and Y1 will move them
+                 slightly so they can be used in a call to setCursor(). The
+                 cursor position is NOT the upper-left corner of the next
+                 character to be printed. Rather, it is a position on the TEXT
+                 BASELINE (bottom of characters that don't have descenders on
+                 them), used to align the character font data. (y-y1) will
+                 almost always be a positive value that is the distance from
+                 the top of the text (y1) to the text baseline. Note that the
+                 text baseline is NOT Y1+h, because h includes the full string
+                 height including descenders on characters.
+                 If instead of the above setting, the cursor position for
+                 displaying the string is set to (X1, Y1+h), the text will be
+                 shifted left or right slightly when the first character starts
+                 slightly left or right of the cursor position (which some
+                 characters do), and the text will be shifted up if it contains
+                 any characters with descenders that extend below the baseline.
+                 The optional arguments xF and yF provide a way to discover
+                 where to start adding more characters after the string, if
+                 desired. The final cursor position is returned in (xF, yF).
+                 This is NOT the same as (x1+w, y1+h). Instead, XF might be
+                 slightly more or less than that, while yF is probably the same
+                 as the y value given at the start (unless there was text
+                 wrapping). The final CURSOR position to use to print additional
+                 text after the string, if the upper-left corner of the text is
+                 at position (X1, Y1), is:
+                      (X1+xF-x1, Y1+yF-y1)
+                 The position of the lower-right corner of the bounding box,
+                 (X2, Y2), is of course:
+                      (X1+w, Y1+h)
+                 If another character is printed after the string, using the
+                 starting cursor position (X1+xF-x1, Y1+yF-y1), and that new
+                 character has top-left bound box offset (dX, dY) and width
+                 W and height H, then the new lower-right corner of the bounding
+                 box (X2, Y2) is:
+                      (X1+xF-x1+dX+W, Y1+yF-y1+max(0, dY+H))
+                 and so the new total text string width and height are:
+                      new w = xF-x1+dX+W = new X2 - X1
+                      new h = yF-y1+max(0, dY+H) = new Y2 - Y1
 */
 /**************************************************************************/
 void Adafruit_GFX::getTextBounds(const char *str, int16_t x, int16_t y,
                                  int16_t *x1, int16_t *y1, uint16_t *w,
-                                 uint16_t *h) {
+                                 uint16_t *h, int16_t *xF, int16_t *yF) {
 
-  uint8_t c; // Current character
+  uint16_t c; // Current character
   int16_t minx = 0x7FFF, miny = 0x7FFF, maxx = -1, maxy = -1; // Bound rect
   // Bound rect is intentionally initialized inverted, so 1st char sets it
 
-  *x1 = x; // Initial position is value passed in
-  *y1 = y;
-  *w = *h = 0; // Initial size is zero
+  int16_t bx = x, by = y;  // Initial position is value passed in
+  uint16_t bw = 0, bh = 0; // Initial size is zero
 
-  while ((c = *str++)) {
+  while ((c = (uint8_t)*str++)) {
+    if (_utf8 && !(c = decodeUTF8(c)))
+      continue; // Partial or invalid UTF-8, nothing to measure yet
     // charBounds() modifies x/y to advance for each character,
     // and min/max x/y are updated to incrementally build bounding rect.
     charBounds(c, &x, &y, &minx, &miny, &maxx, &maxy);
   }
 
   if (maxx >= minx) {     // If legit string bounds were found...
-    *x1 = minx;           // Update x1 to least X coord,
-    *w = maxx - minx + 1; // And w to bound rect width
+    bx = minx;            // Update x1 to least X coord,
+    bw = maxx - minx + 1; // And w to bound rect width
   }
   if (maxy >= miny) { // Same for height
-    *y1 = miny;
-    *h = maxy - miny + 1;
+    by = miny;
+    bh = maxy - miny + 1;
   }
+
+  // Any of the outputs may be NULL if the caller doesn't need it
+  if (x1)
+    *x1 = bx;
+  if (y1)
+    *y1 = by;
+  if (w)
+    *w = bw;
+  if (h)
+    *h = bh;
+
+  // If xF and yF arguments provided, return final cursor x and y position.
+  if (xF)
+    *xF = x;
+  if (yF)
+    *yF = y;
 }
 
 /**************************************************************************/
 /*!
     @brief    Helper to determine size of a string with current font/size. Pass
    string and a cursor position, returns UL corner and W,H.
-    @param    str    The ascii string to measure (as an arduino String() class)
-    @param    x      The current cursor X
-    @param    y      The current cursor Y
-    @param    x1     The boundary X coordinate, set by function
-    @param    y1     The boundary Y coordinate, set by function
-    @param    w      The boundary width, set by function
-    @param    h      The boundary height, set by function
+    @param    str     The ascii string to measure (as an arduino String() class)
+    @param    x       The current cursor X
+    @param    y       The current cursor Y
+    @param    x1      The left boundary X coordinate, set by function
+                      (may be NULL)
+    @param    y1      The top boundary Y coordinate, set by function
+                      (may be NULL)
+    @param    w       The boundary width, set by function (may be NULL)
+    @param    h       The boundary height, set by function (may be NULL)
+    @param    xF      Ending cursor X (right side of baseline, last char), if
+                      not NULL
+    @param    yF      Ending cursor Y (on baseline, last char), returned if not
+                      NULL
 */
 /**************************************************************************/
 void Adafruit_GFX::getTextBounds(const String &str, int16_t x, int16_t y,
                                  int16_t *x1, int16_t *y1, uint16_t *w,
-                                 uint16_t *h) {
+                                 uint16_t *h, int16_t *xF, int16_t *yF) {
   if (str.length() != 0) {
-    getTextBounds(const_cast<char *>(str.c_str()), x, y, x1, y1, w, h);
+    getTextBounds(const_cast<char *>(str.c_str()), x, y, x1, y1, w, h, xF, yF);
   }
 }
 
@@ -1758,34 +2038,59 @@ void Adafruit_GFX::getTextBounds(const String &str, int16_t x, int16_t y,
     @param    str     The flash-memory ascii string to measure
     @param    x       The current cursor X
     @param    y       The current cursor Y
-    @param    x1      The boundary X coordinate, set by function
-    @param    y1      The boundary Y coordinate, set by function
-    @param    w      The boundary width, set by function
-    @param    h      The boundary height, set by function
+    @param    x1      The left boundary X coordinate, set by function
+                      (may be NULL)
+    @param    y1      The top boundary Y coordinate, set by function
+                      (may be NULL)
+    @param    w       The boundary width, set by function (may be NULL)
+    @param    h       The boundary height, set by function (may be NULL)
+    @param    xF      Ending cursor X (right side of baseline, last char), if
+                      not NULL
+    @param    yF      Ending cursor Y (on baseline, last char), returned if not
+                      NULL
 */
 /**************************************************************************/
 void Adafruit_GFX::getTextBounds(const __FlashStringHelper *str, int16_t x,
                                  int16_t y, int16_t *x1, int16_t *y1,
-                                 uint16_t *w, uint16_t *h) {
+                                 uint16_t *w, uint16_t *h, int16_t *xF,
+                                 int16_t *yF) {
   uint8_t *s = (uint8_t *)str, c;
 
-  *x1 = x;
-  *y1 = y;
-  *w = *h = 0;
+  int16_t bx = x, by = y;
+  uint16_t bw = 0, bh = 0;
 
   int16_t minx = _width, miny = _height, maxx = -1, maxy = -1;
 
-  while ((c = pgm_read_byte(s++)))
-    charBounds(c, &x, &y, &minx, &miny, &maxx, &maxy);
+  while ((c = pgm_read_byte(s++))) {
+    uint16_t code = _utf8 ? decodeUTF8(c) : c;
+    if (code)
+      charBounds(code, &x, &y, &minx, &miny, &maxx, &maxy);
+  }
 
   if (maxx >= minx) {
-    *x1 = minx;
-    *w = maxx - minx + 1;
+    bx = minx;
+    bw = maxx - minx + 1;
   }
   if (maxy >= miny) {
-    *y1 = miny;
-    *h = maxy - miny + 1;
+    by = miny;
+    bh = maxy - miny + 1;
   }
+
+  // Any of the outputs may be NULL if the caller doesn't need it
+  if (x1)
+    *x1 = bx;
+  if (y1)
+    *y1 = by;
+  if (w)
+    *w = bw;
+  if (h)
+    *h = bh;
+
+  // If xF and yF arguments provided, return final cursor x and y position.
+  if (xF)
+    *xF = x;
+  if (yF)
+    *yF = y;
 }
 
 /**************************************************************************/
@@ -1817,8 +2122,8 @@ Adafruit_GFX_Button::Adafruit_GFX_Button(void) {
    @param    gfx     Pointer to our display so we can draw to it!
    @param    x       The X coordinate of the center of the button
    @param    y       The Y coordinate of the center of the button
-   @param    w       Width of the buttton
-   @param    h       Height of the buttton
+   @param    w       Width of the button
+   @param    h       Height of the button
    @param    outline  Color of the outline (16-bit 5-6-5 standard)
    @param    fill  Color of the button fill (16-bit 5-6-5 standard)
    @param    textcolor  Color of the button label (16-bit 5-6-5 standard)
@@ -1830,7 +2135,7 @@ Adafruit_GFX_Button::Adafruit_GFX_Button(void) {
 void Adafruit_GFX_Button::initButton(Adafruit_GFX *gfx, int16_t x, int16_t y,
                                      uint16_t w, uint16_t h, uint16_t outline,
                                      uint16_t fill, uint16_t textcolor,
-                                     char *label, uint8_t textsize) {
+                                     const char *label, uint8_t textsize) {
   // Tweak arguments and pass to the newer initButtonUL() function...
   initButtonUL(gfx, x - (w / 2), y - (h / 2), w, h, outline, fill, textcolor,
                label, textsize);
@@ -1842,8 +2147,8 @@ void Adafruit_GFX_Button::initButton(Adafruit_GFX *gfx, int16_t x, int16_t y,
    @param    gfx     Pointer to our display so we can draw to it!
    @param    x       The X coordinate of the center of the button
    @param    y       The Y coordinate of the center of the button
-   @param    w       Width of the buttton
-   @param    h       Height of the buttton
+   @param    w       Width of the button
+   @param    h       Height of the button
    @param    outline  Color of the outline (16-bit 5-6-5 standard)
    @param    fill  Color of the button fill (16-bit 5-6-5 standard)
    @param    textcolor  Color of the button label (16-bit 5-6-5 standard)
@@ -1856,7 +2161,7 @@ void Adafruit_GFX_Button::initButton(Adafruit_GFX *gfx, int16_t x, int16_t y,
 void Adafruit_GFX_Button::initButton(Adafruit_GFX *gfx, int16_t x, int16_t y,
                                      uint16_t w, uint16_t h, uint16_t outline,
                                      uint16_t fill, uint16_t textcolor,
-                                     char *label, uint8_t textsize_x,
+                                     const char *label, uint8_t textsize_x,
                                      uint8_t textsize_y) {
   // Tweak arguments and pass to the newer initButtonUL() function...
   initButtonUL(gfx, x - (w / 2), y - (h / 2), w, h, outline, fill, textcolor,
@@ -1870,8 +2175,8 @@ void Adafruit_GFX_Button::initButton(Adafruit_GFX *gfx, int16_t x, int16_t y,
    @param    gfx     Pointer to our display so we can draw to it!
    @param    x1       The X coordinate of the Upper-Left corner of the button
    @param    y1       The Y coordinate of the Upper-Left corner of the button
-   @param    w       Width of the buttton
-   @param    h       Height of the buttton
+   @param    w       Width of the button
+   @param    h       Height of the button
    @param    outline  Color of the outline (16-bit 5-6-5 standard)
    @param    fill  Color of the button fill (16-bit 5-6-5 standard)
    @param    textcolor  Color of the button label (16-bit 5-6-5 standard)
@@ -1882,7 +2187,7 @@ void Adafruit_GFX_Button::initButton(Adafruit_GFX *gfx, int16_t x, int16_t y,
 void Adafruit_GFX_Button::initButtonUL(Adafruit_GFX *gfx, int16_t x1,
                                        int16_t y1, uint16_t w, uint16_t h,
                                        uint16_t outline, uint16_t fill,
-                                       uint16_t textcolor, char *label,
+                                       uint16_t textcolor, const char *label,
                                        uint8_t textsize) {
   initButtonUL(gfx, x1, y1, w, h, outline, fill, textcolor, label, textsize,
                textsize);
@@ -1895,8 +2200,8 @@ void Adafruit_GFX_Button::initButtonUL(Adafruit_GFX *gfx, int16_t x1,
    @param    gfx     Pointer to our display so we can draw to it!
    @param    x1       The X coordinate of the Upper-Left corner of the button
    @param    y1       The Y coordinate of the Upper-Left corner of the button
-   @param    w       Width of the buttton
-   @param    h       Height of the buttton
+   @param    w       Width of the button
+   @param    h       Height of the button
    @param    outline  Color of the outline (16-bit 5-6-5 standard)
    @param    fill  Color of the button fill (16-bit 5-6-5 standard)
    @param    textcolor  Color of the button label (16-bit 5-6-5 standard)
@@ -1908,7 +2213,7 @@ void Adafruit_GFX_Button::initButtonUL(Adafruit_GFX *gfx, int16_t x1,
 void Adafruit_GFX_Button::initButtonUL(Adafruit_GFX *gfx, int16_t x1,
                                        int16_t y1, uint16_t w, uint16_t h,
                                        uint16_t outline, uint16_t fill,
-                                       uint16_t textcolor, char *label,
+                                       uint16_t textcolor, const char *label,
                                        uint8_t textsize_x, uint8_t textsize_y) {
   _x1 = x1;
   _y1 = y1;
@@ -1990,6 +2295,17 @@ bool Adafruit_GFX_Button::justPressed() { return (currstate && !laststate); }
 /**************************************************************************/
 bool Adafruit_GFX_Button::justReleased() { return (!currstate && laststate); }
 
+/**************************************************************************/
+/*!
+   @brief    Change the button label. Call drawButton() to show it.
+   @param    label  New label text, up to 9 characters (longer is cut off)
+*/
+/**************************************************************************/
+void Adafruit_GFX_Button::setLabel(const char *label) {
+  strncpy(_label, label, 9);
+  _label[9] = 0; // strncpy does not place a null at the end.
+}
+
 // -------------------------------------------------------------------------
 
 // GFXcanvas1, GFXcanvas8 and GFXcanvas16 (currently a WIP, don't get too
@@ -2001,10 +2317,10 @@ bool Adafruit_GFX_Button::justReleased() { return (!currstate && laststate); }
 // screen without a massive flickering clear-and-redraw...but maybe you'll
 // find other uses too.  VERY RAM-intensive, since the buffer is in MCU
 // memory and not the display driver...GXFcanvas1 might be minimally useful
-// on an Uno-class board, but this and the others are much more likely to
+// on a Uno-class board, but this and the others are much more likely to
 // require at least a Mega or various recent ARM-type boards (recommended,
 // as the text+bitmap draw can be pokey).  GFXcanvas1 requires 1 bit per
-// pixel (rounded up to nearest byte per scanline), GFXcanvas8 is 1 byte
+// pixel (rounded up to the nearest byte per scanline), GFXcanvas8 is 1 byte
 // per pixel (no scanline pad), and GFXcanvas16 uses 2 bytes per pixel (no
 // scanline pad).
 // NOT EXTENSIVELY TESTED YET.  MAY CONTAIN WORST BUGS KNOWN TO HUMANKIND.
@@ -2019,7 +2335,7 @@ const uint8_t PROGMEM GFXcanvas1::GFXclrBit[] = {0x7F, 0xBF, 0xDF, 0xEF,
 
 /**************************************************************************/
 /*!
-   @brief    Instatiate a GFX 1-bit canvas context for graphics
+   @brief    Instantiate a GFX 1-bit canvas context for graphics
    @param    w   Display width, in pixels
    @param    h   Display height, in pixels
    @param    allocate_buffer If true, a buffer is allocated with malloc. If
@@ -2066,23 +2382,7 @@ void GFXcanvas1::drawPixel(int16_t x, int16_t y, uint16_t color) {
     if ((x < 0) || (y < 0) || (x >= _width) || (y >= _height))
       return;
 
-    int16_t t;
-    switch (rotation) {
-    case 1:
-      t = x;
-      x = WIDTH - 1 - y;
-      y = t;
-      break;
-    case 2:
-      x = WIDTH - 1 - x;
-      y = HEIGHT - 1 - y;
-      break;
-    case 3:
-      t = x;
-      x = y;
-      y = HEIGHT - 1 - t;
-      break;
-    }
+    applyRotation(&x, &y);
 
     uint8_t *ptr = &buffer[(x / 8) + y * ((WIDTH + 7) / 8)];
 #ifdef __AVR__
@@ -2109,29 +2409,13 @@ void GFXcanvas1::drawPixel(int16_t x, int16_t y, uint16_t color) {
 */
 /**********************************************************************/
 bool GFXcanvas1::getPixel(int16_t x, int16_t y) const {
-  int16_t t;
-  switch (rotation) {
-  case 1:
-    t = x;
-    x = WIDTH - 1 - y;
-    y = t;
-    break;
-  case 2:
-    x = WIDTH - 1 - x;
-    y = HEIGHT - 1 - y;
-    break;
-  case 3:
-    t = x;
-    x = y;
-    y = HEIGHT - 1 - t;
-    break;
-  }
+  applyRotation(&x, &y);
   return getRawPixel(x, y);
 }
 
 /**********************************************************************/
 /*!
-        @brief    Get the pixel color value at a given, unrotated coordinate.
+        @brief    Get the pixel color value at a given, non-rotated coordinate.
               This method is intended for hardware drivers to get pixel value
               in physical coordinates.
         @param    x   x coordinate
@@ -2384,7 +2668,7 @@ void GFXcanvas1::drawFastRawHLine(int16_t x, int16_t y, int16_t w,
 
 /**************************************************************************/
 /*!
-   @brief    Instatiate a GFX 8-bit canvas context for graphics
+   @brief    Instantiate a GFX 8-bit canvas context for graphics
    @param    w   Display width, in pixels
    @param    h   Display height, in pixels
    @param    allocate_buffer If true, a buffer is allocated with malloc. If
@@ -2430,23 +2714,7 @@ void GFXcanvas8::drawPixel(int16_t x, int16_t y, uint16_t color) {
     if ((x < 0) || (y < 0) || (x >= _width) || (y >= _height))
       return;
 
-    int16_t t;
-    switch (rotation) {
-    case 1:
-      t = x;
-      x = WIDTH - 1 - y;
-      y = t;
-      break;
-    case 2:
-      x = WIDTH - 1 - x;
-      y = HEIGHT - 1 - y;
-      break;
-    case 3:
-      t = x;
-      x = y;
-      y = HEIGHT - 1 - t;
-      break;
-    }
+    applyRotation(&x, &y);
 
     buffer[x + y * WIDTH] = color;
   }
@@ -2461,29 +2729,13 @@ void GFXcanvas8::drawPixel(int16_t x, int16_t y, uint16_t color) {
 */
 /**********************************************************************/
 uint8_t GFXcanvas8::getPixel(int16_t x, int16_t y) const {
-  int16_t t;
-  switch (rotation) {
-  case 1:
-    t = x;
-    x = WIDTH - 1 - y;
-    y = t;
-    break;
-  case 2:
-    x = WIDTH - 1 - x;
-    y = HEIGHT - 1 - y;
-    break;
-  case 3:
-    t = x;
-    x = y;
-    y = HEIGHT - 1 - t;
-    break;
-  }
+  applyRotation(&x, &y);
   return getRawPixel(x, y);
 }
 
 /**********************************************************************/
 /*!
-        @brief    Get the pixel color value at a given, unrotated coordinate.
+        @brief    Get the pixel color value at a given, non-rotated coordinate.
               This method is intended for hardware drivers to get pixel value
               in physical coordinates.
         @param    x   x coordinate
@@ -2663,7 +2915,7 @@ void GFXcanvas8::drawFastRawHLine(int16_t x, int16_t y, int16_t w,
 
 /**************************************************************************/
 /*!
-   @brief    Instatiate a GFX 16-bit canvas context for graphics
+   @brief    Instantiate a GFX 16-bit canvas context for graphics
    @param    w   Display width, in pixels
    @param    h   Display height, in pixels
    @param    allocate_buffer If true, a buffer is allocated with malloc. If
@@ -2710,23 +2962,7 @@ void GFXcanvas16::drawPixel(int16_t x, int16_t y, uint16_t color) {
     if ((x < 0) || (y < 0) || (x >= _width) || (y >= _height))
       return;
 
-    int16_t t;
-    switch (rotation) {
-    case 1:
-      t = x;
-      x = WIDTH - 1 - y;
-      y = t;
-      break;
-    case 2:
-      x = WIDTH - 1 - x;
-      y = HEIGHT - 1 - y;
-      break;
-    case 3:
-      t = x;
-      x = y;
-      y = HEIGHT - 1 - t;
-      break;
-    }
+    applyRotation(&x, &y);
 
     buffer[x + y * WIDTH] = color;
   }
@@ -2741,29 +2977,13 @@ void GFXcanvas16::drawPixel(int16_t x, int16_t y, uint16_t color) {
 */
 /**********************************************************************/
 uint16_t GFXcanvas16::getPixel(int16_t x, int16_t y) const {
-  int16_t t;
-  switch (rotation) {
-  case 1:
-    t = x;
-    x = WIDTH - 1 - y;
-    y = t;
-    break;
-  case 2:
-    x = WIDTH - 1 - x;
-    y = HEIGHT - 1 - y;
-    break;
-  case 3:
-    t = x;
-    x = y;
-    y = HEIGHT - 1 - t;
-    break;
-  }
+  applyRotation(&x, &y);
   return getRawPixel(x, y);
 }
 
 /**********************************************************************/
 /*!
-        @brief    Get the pixel color value at a given, unrotated coordinate.
+        @brief    Get the pixel color value at a given, non-rotated coordinate.
               This method is intended for hardware drivers to get pixel value
               in physical coordinates.
         @param    x   x coordinate
