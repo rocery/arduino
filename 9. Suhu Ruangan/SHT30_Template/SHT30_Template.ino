@@ -120,6 +120,7 @@ float tempFromDB = 0.0;
 float humFromDB = 0.0;
 float tempDB = 0.0;
 float humDB = 0.0;
+bool firstInit = true;
 
 /* Mendeklarasikan LCD dengan alamat I2C 0x27
   @param LCDADDR = Alamat I2C
@@ -160,13 +161,29 @@ void setupSHT() {
   delay(1);
   sht30.softReset();
   delay(100);
+
+  if (firstInit) {
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("Initializing SHT30");
+  }
+
   uint16_t aStatusRegister = 0u;
   errorSHT = sht30.readStatusRegister(aStatusRegister);
   if (errorSHT != NO_ERROR) {
     Serial.print("Error trying to execute readStatusRegister(): ");
     errorToString(errorSHT, errorMessageSHT, sizeof errorMessageSHT);
     Serial.println(errorMessageSHT);
+
+    if (firstInit) {
+      lcd.setCursor(0, 0);
+      lcd.print("Error SHT30");
+    }
     return;
+  }
+  if (firstInit) {
+    lcd.setCursor(0, 1);
+    lcd.print("SHT30 OK");
   }
 
   Serial.print("aStatusRegister: ");
@@ -189,6 +206,7 @@ void readSHT() {
   // If the temperature or humidity reading is not a number, add readNan
   if (errorSHT != NO_ERROR) {
     readNan++;
+    firstInit = false;
 
     Serial.print("Error trying to execute measureSingleShot(): ");
     errorToString(errorSHT, errorMessageSHT, sizeof errorMessageSHT);
@@ -376,10 +394,6 @@ float randomFloatMinus5to5() {
 
 void setup() {
   Serial.begin(115200);
-  dht.begin();
-  delay(2500);
-
-  Serial.println("Oke");
 
   getStatus = false;
   readSHTCount = 0;
@@ -392,6 +406,9 @@ void setup() {
   lcd.backlight();
   lcd.createChar(0, degree);
   lcd.home();
+
+  setupSHT();
+  delay(2500);
 
   // WiFi
   lcd.setCursor(0, 0);
@@ -449,8 +466,8 @@ void setup() {
  * 
  */
 void loop() {
-  // Read DHT sensor values
-  readDHT();
+  // Read SHT30 sensor values
+  readSHT();
 
   if (readNan > 0 && verbose == true) {
     float randTemp = randomFloatMinus05to05();
@@ -518,14 +535,14 @@ void loop() {
   // Prepare data to be sent to the server
   postData = "device_id=" + deviceID + "&device_name=" + ESPName + "&temp=" + String(calTemp) + "&hum=" + String(humidity) + "&date=" + dateTime + "&ip_address=" + ip_Address;
 
-  // Restart the device every 1200 readings of the DHT sensor
+  // Restart the device every 1200 readings of the SHT30 sensor
   if (readSHTCount % 1200 == 0 || readNan >= 30 || errorWiFiCount >= 30) {
     sendLogData();
     delay(1000);
     ESP.restart();
   }
 
-  // Send data to the server every 30 readings of the DHT sensor
+  // Send data to the server every 30 readings of the SHT30 sensor
   delay(5000);
   Serial.println(readSHTCount);
   if (readSHTCount % 30 == 0) {
