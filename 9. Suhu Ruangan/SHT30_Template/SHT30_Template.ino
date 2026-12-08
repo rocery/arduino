@@ -1,18 +1,19 @@
 /*
-  Board: ESP32 3.1.1 (Versi lebih baru belum diuji)
+  Board: ESP32 4.0.0 (Versi lebih baru belum diuji)
   GANTI VARIABEL ip DAN loc SESUAI DENGAN KEBUTUHAN
   GANTI WIFI SESUAI DENGAN KEBUTUHAN
+  ESP-32 DEVKITC V4
 
   File .ino ini merupakan file template dari projek IoT Sensor Suhu Ruangan yang akan dibuat.
   IP Address yang bisa digunakan: 11 - 25
   Lokasi ruangan dan Produksi bisa diisi sesuai kebutuhan.
   Pastikan untuk mengubah variabel ip, loc, dan prod pada bagian inisialisasi awal.
 
-  V. 1.1.2
-  Update Terakhir : 30-09-2026
+  V. 1.1.3
+  Update Terakhir : 08-12-2026
 
   Komponen:
-  1. ESP32                    | 
+  1. ESP32                     | 
   2. LCD 16x2 I2C             | I2C
   3. SHT30 I2C                | I2C
   4. Stepdown DC-DC           |
