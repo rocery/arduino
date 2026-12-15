@@ -159,7 +159,7 @@ bool ntpStatus, getStatus;
 void setupSHT() {
   sht30.begin(Wire, SHT30_I2C_ADDR_44);
   sht30.stopMeasurement();
-  delay(1);
+  delay(100);
   sht30.softReset();
   delay(100);
 
@@ -168,7 +168,6 @@ void setupSHT() {
     lcd.setCursor(0, 0);
     lcd.print("Initializing SHT30");
     delay(1000);
-    lcd.clear();
   }
 
   uint16_t aStatusRegister = 0u;
@@ -486,6 +485,12 @@ void loop() {
     // readNan = 1;
     calTemp = temperature + tempFromDB;
     humidity = humidity + humFromDB;
+    lcd.setCursor(15, 1);
+    lcd.print(" ");
+    readNan = 0;
+  }
+
+  if (readNan = 0) {
     lcd.setCursor(15, 1);
     lcd.print(" ");
   }
