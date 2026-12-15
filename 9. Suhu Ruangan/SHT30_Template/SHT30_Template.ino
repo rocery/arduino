@@ -13,7 +13,7 @@
   Update Terakhir : 08-12-2026
 
   Komponen:
-  1. ESP32                     | 
+  1. ESP32                    | 
   2. LCD 16x2 I2C             | I2C
   3. SHT30 I2C                | I2C
   4. Stepdown DC-DC           |
@@ -167,6 +167,8 @@ void setupSHT() {
     lcd.clear();
     lcd.setCursor(0, 0);
     lcd.print("Initializing SHT30");
+    delay(1000);
+    lcd.clear();
   }
 
   uint16_t aStatusRegister = 0u;
@@ -412,6 +414,7 @@ void setup() {
   delay(2500);
 
   // WiFi
+  lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("Connecting..");
   if (prod == "Biskuit" || prod == "Mie") {
