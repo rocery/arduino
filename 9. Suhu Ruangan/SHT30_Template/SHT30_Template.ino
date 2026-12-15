@@ -178,6 +178,7 @@ void setupSHT() {
     Serial.println(errorMessageSHT);
 
     if (firstInit) {
+      lcd.clear();
       lcd.setCursor(0, 0);
       lcd.print("Error SHT30");
     }
