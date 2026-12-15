@@ -9,8 +9,8 @@
   Lokasi ruangan dan Produksi bisa diisi sesuai kebutuhan.
   Pastikan untuk mengubah variabel ip, loc, dan prod pada bagian inisialisasi awal.
 
-  V. 1.1.3
-  Update Terakhir : 08-12-2026
+  V. 1.1.4
+  Update Terakhir : 15-12-2026
 
   Komponen:
   1. ESP32                    | 
